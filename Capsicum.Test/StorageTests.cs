@@ -71,6 +71,69 @@ namespace Capsicum.Test {
         }
 
         [Test]
+        public void RemovedEntityObjectIsNeverHandedOutAgain() {
+            var pool = new Pool();
+            var removed = pool.CreateEntity();
+            pool.RemoveEntity(removed);
+
+            var later = Enumerable.Range(0, 8).Select(_ => pool.CreateEntity()).ToArray();
+
+            Assert.That(later.Select(e => e.Handle.Index), Does.Contain(removed.Handle.Index));
+            Assert.That(later, Has.None.SameAs(removed));
+            Assert.That(removed.IsEnabled, Is.False);
+        }
+
+        [Test]
+        public void RecycledEntityReportsReleasedUntilItIsReused() {
+            var pool = new Pool();
+            var entity = pool.CreateEntity().Add(new Health(7));
+            var handle = entity.Handle;
+
+            pool.RecycleEntity(entity);
+
+            Assert.That(entity.IsEnabled, Is.False);
+            Assert.That(entity.Handle, Is.EqualTo(handle));
+            Assert.That(entity.HasComponent<Health>(), Is.False);
+            Assert.That(pool.HasEntity(entity), Is.False);
+            Assert.Throws<ComponentNotRegisteredException>(() => entity.Read<Health>());
+            Assert.Throws<InvalidOperationException>(() => entity.Add(new Mood()));
+            Assert.Throws<EntityNotInPoolException>(() => pool.RecycleEntity(entity));
+        }
+
+        [Test]
+        public void ReusedEntityObjectIsANewEntityAndItsOldHandleIsStale() {
+            var pool = new Pool();
+            var entity = pool.CreateEntity().Add(new Health(7));
+            var oldHandle = entity.Handle;
+            pool.RecycleEntity(entity);
+
+            var reused = pool.CreateEntity().Add(new Health(9));
+
+            Assert.That(reused, Is.SameAs(entity));
+            Assert.That(reused.Handle.Index, Is.EqualTo(oldHandle.Index));
+            Assert.That(reused.Handle, Is.Not.EqualTo(oldHandle));
+            Assert.That(pool.IsAlive(reused.Handle), Is.True);
+            Assert.That(pool.IsAlive(oldHandle), Is.False);
+            Assert.That(pool.TryGetEntity(oldHandle, out _), Is.False);
+            Assert.That(reused.Read<Health>().Points, Is.EqualTo(9));
+        }
+
+        [Test]
+        public void RecyclingTwiceCannotHandOneObjectToTwoEntities() {
+            var pool = new Pool();
+            var entity = pool.CreateEntity();
+            pool.RecycleEntity(entity);
+
+            Assert.Throws<EntityNotInPoolException>(() => pool.RecycleEntity(entity));
+            var first = pool.CreateEntity();
+            var second = pool.CreateEntity();
+
+            Assert.That(first, Is.SameAs(entity));
+            Assert.That(second, Is.Not.SameAs(first));
+            Assert.That(first.Handle.Index, Is.Not.EqualTo(second.Handle.Index));
+        }
+
+        [Test]
         public void RemovingFromTheMiddleKeepsTheOtherEntitiesComponents() {
             var pool = new Pool();
             var entities = Enumerable.Range(0, 5)

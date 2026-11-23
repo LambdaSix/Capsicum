@@ -165,6 +165,29 @@ namespace Capsicum.Test {
         }
 
         [Test]
+        public void RecyclingEntityChurnAllocatesNothingOnceWarm() {
+            const int batch = 8;
+            var churned = new Entity[batch];
+            var component = new FakeComponent();
+            long created = 0;
+            var bytes = AllocatedBy(() => {
+                for (var n = 0; n < Iterations; n++) {
+                    for (var i = 0; i < batch; i++) {
+                        churned[i] = _pool.CreateEntity().Add(new Health(n));
+                        if (i % 2 == 0) churned[i].AddComponent(component);
+                        created++;
+                    }
+
+                    foreach (var entity in churned) _pool.RecycleEntity(entity);
+                }
+            });
+
+            Assert.That(created, Is.EqualTo(2 * Iterations * batch));
+            Assert.That(_pool.Count, Is.EqualTo(EntityCount));
+            Assert.That(bytes, Is.EqualTo(0));
+        }
+
+        [Test]
         public void ComponentChurnAllocatesNothingOnceStoresHaveGrown() {
             var bytes = AllocatedBy(() => {
                 for (var n = 0; n < Iterations; n++) {

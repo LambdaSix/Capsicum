@@ -10,7 +10,10 @@ namespace Capsicum {
     /// </summary>
     /// <remarks>
     /// Lookups match the exact component type a component was added as at runtime, not base types or interfaces.
-    /// Once released, the entity reports no components and refuses new ones; its slot goes to a new entity object.
+    /// Once released, the entity reports no components and refuses new ones, and its slot goes to a later entity under
+    /// the next generation. After <see cref="Pool.RemoveEntity"/> or <see cref="Destroy"/> the object stays released
+    /// for good. After <see cref="Pool.RecycleEntity"/> a later entity may reuse the object itself, and a reference kept
+    /// from before cannot tell; compare a kept <see cref="Handle"/> with <see cref="Pool.IsAlive"/> instead.
     /// </remarks>
     public sealed class Entity {
         /// <summary>Creates an entity in a private pool of its own.</summary>
@@ -196,7 +199,7 @@ namespace Capsicum {
         }
 
         /// <summary>
-        /// Release this entity and its components; its slot is reused by a later entity.
+        /// Release this entity and its components; its slot is reused by a later entity, but this object never is.
         /// </summary>
         /// <param name="notify">Raise each store's <c>Removed</c> event for the released components.</param>
         public void Destroy(bool notify = false) => Pool.Release(this, notify);

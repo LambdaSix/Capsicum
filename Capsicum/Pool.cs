@@ -12,7 +12,9 @@ namespace Capsicum {
     /// </summary>
     /// <remarks>
     /// Released slot indices are reused first-in first-out with their generation incremented, so a stale
-    /// <see cref="EntityHandle"/> never resolves to the new occupant. <see cref="Entity"/> objects are never reused.
+    /// <see cref="EntityHandle"/> never resolves to the new occupant. An <see cref="Entity"/> object released by
+    /// <see cref="RemoveEntity"/> or <see cref="Entity.Destroy"/> is never reused; one released by
+    /// <see cref="RecycleEntity"/> is handed out again, first-in first-out, by a later <c>CreateEntity</c>.
     /// A pool is not thread-safe.
     /// </remarks>
     public sealed class Pool : IEnumerable<Entity> {
@@ -21,6 +23,7 @@ namespace Capsicum {
         private static readonly Comparison<Entity> ByHandleIndex = (left, right) => left.Handle.Index.CompareTo(right.Handle.Index);
 
         private readonly Queue<int> _freeIndices = new Queue<int>();
+        private readonly Queue<Entity> _recycled = new Queue<Entity>();
         private Entity[] _slots;
         private int[] _generations;
         private bool[] _listed;
@@ -70,7 +73,7 @@ namespace Capsicum {
         /// </summary>
         /// <param name="addToPool">False keeps the entity out of enumeration, queries and <see cref="Count"/>.</param>
         public Entity CreateEntity(bool addToPool = true) {
-            var entity = new Entity(this);
+            var entity = _recycled.Count > 0 ? _recycled.Dequeue() : new Entity(this);
             Attach(entity, addToPool);
             return entity;
         }
@@ -110,6 +113,23 @@ namespace Capsicum {
             OnEntityRemoving?.Invoke(this, new PoolChanged(this, entity));
             Release(entity, notifyComponents);
             OnEntityRemoved?.Invoke(this, new PoolChanged(this, entity));
+        }
+
+        /// <summary>
+        /// Release an entity this pool enumerates, as <see cref="RemoveEntity"/> does, and let a later
+        /// <c>CreateEntity</c> reuse its object so steady creation and release allocate nothing.
+        /// </summary>
+        /// <remarks>
+        /// Until it is reused the object reports itself released, as after <see cref="RemoveEntity"/>. Once reused it is
+        /// the new entity, so any reference kept past this call acts on that entity without error. Recycle only an
+        /// entity nothing else references; code that must outlive the entity keeps its <see cref="Entity.Handle"/> and
+        /// checks it with <see cref="IsAlive"/> or <see cref="TryGetEntity"/>.
+        /// </remarks>
+        /// <param name="notifyComponents">Raise each store's <c>Removed</c> event for the components released with it.</param>
+        /// <exception cref="EntityNotInPoolException">The entity is not live and enumerated in this pool.</exception>
+        public void RecycleEntity(Entity entity, bool notifyComponents = false) {
+            RemoveEntity(entity, notifyComponents);
+            _recycled.Enqueue(entity);
         }
 
         /// <summary>Release every entity this pool enumerates.</summary>
