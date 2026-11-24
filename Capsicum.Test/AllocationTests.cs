@@ -288,5 +288,25 @@ namespace Capsicum.Test {
             Assert.That(pool.OrderBy<Serial>().Count, Is.EqualTo(EntityCount));
             Assert.That(bytes, Is.EqualTo(0));
         }
+
+        [Test]
+        public void ReleasingEveryEntityAtOnceAllocatesNothing() {
+            // All live at once, then all released: the free lists fill to the slot count, which a fresh pool has never held.
+            long Release(out Pool pool) {
+                pool = new Pool();
+                var entities = new Entity[EntityCount * 4];
+                for (var i = 0; i < entities.Length; i++) entities[i] = pool.CreateEntity();
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < entities.Length / 2; i++) pool.RecycleEntity(entities[i]);
+                for (var i = entities.Length / 2; i < entities.Length; i++) pool.RemoveEntity(entities[i]);
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+
+            Release(out _);
+            var bytes = Release(out var released);
+
+            Assert.That(released.Count, Is.Zero);
+            Assert.That(bytes, Is.EqualTo(0));
+        }
     }
 }

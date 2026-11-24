@@ -49,6 +49,7 @@ namespace Capsicum {
             _slots = new Entity[slots];
             _generations = new int[slots];
             _listed = new bool[slots];
+            EnsureFreeCapacity(slots);
         }
 
         /// <summary>
@@ -325,6 +326,13 @@ namespace Capsicum {
             Array.Resize(ref _slots, size);
             Array.Resize(ref _generations, size);
             Array.Resize(ref _listed, size);
+            EnsureFreeCapacity(size);
+        }
+
+        // Every slot can be free at once, so sizing the free queues with the slots keeps a release from growing them.
+        private void EnsureFreeCapacity(int slots) {
+            _freeIndices.EnsureCapacity(slots);
+            _recycled.EnsureCapacity(slots);
         }
 
         private void EnsureStoreCapacity(int id) {
