@@ -90,6 +90,37 @@ public class StructComponentTests {
     }
 
     [Test]
+    public void A_change_in_place_is_raised_by_dirty_with_the_new_value() {
+        var pool = new Pool();
+        var seen = new List<string>();
+        pool.StructComponents<Health>().Changed += (Entity _, in Health component, string? field) => seen.Add($"{component.Points} {field ?? "*"}");
+        var entity = pool.CreateEntity().Add(new Health(5));
+
+        entity.Ref<Health>().Points = 9;
+        entity.Dirty<Health>();
+        entity.Ref<Health>().Points = 4;
+        entity.DirtyField<Health>(nameof(Health.Points));
+        entity.Replace(new Health(2));
+
+        Assert.That(seen, Is.EqualTo(new[] { "9 *", "4 Points", "2 *" }));
+    }
+
+    [Test]
+    public void Dirty_refuses_an_entity_without_the_component() {
+        var pool = new Pool();
+        var entity = pool.CreateEntity().Add(new Mood());
+        var raised = 0;
+        pool.StructComponents<Health>().Changed += (Entity _, in Health _, string? _) => raised++;
+
+        entity.Dirty<Mood>();
+
+        Assert.Throws<ComponentNotRegisteredException>(() => entity.Dirty<Health>());
+        Assert.Throws<ComponentNotRegisteredException>(() => entity.DirtyField<Health>(nameof(Health.Points)));
+        Assert.Throws<ArgumentException>(() => entity.DirtyField<Mood>(""));
+        Assert.That(raised, Is.Zero);
+    }
+
+    [Test]
     public void Struct_components_given_at_creation_are_stored_without_events() {
         var pool = new Pool();
         var added = 0;

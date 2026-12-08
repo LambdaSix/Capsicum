@@ -33,6 +33,9 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
     /// <summary>Raised after <see cref="Entity.Replace{T}"/> swaps the value in place.</summary>
     public event StructComponentReplacedHandler<T>? Replaced;
 
+    /// <summary>Raised after <see cref="Entity.Replace{T}"/>, <see cref="Entity.Dirty{T}"/> or <see cref="Entity.DirtyField{T}"/>.</summary>
+    public event StructComponentChangedHandler<T>? Changed;
+
     /// <inheritdoc />
     public override Type ComponentType => typeof(T);
 
@@ -105,6 +108,12 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
         slot = component;
         foreach (var observer in _observers) observer.Replaced(entity, previous, component);
         Replaced?.Invoke(entity, previous, component);
+        Changed?.Invoke(entity, component, null);
+    }
+
+    internal void Dirty(Entity entity, string? field) {
+        ref var slot = ref Ref(entity.Handle.Index);
+        Changed?.Invoke(entity, slot, field);
     }
 }
 

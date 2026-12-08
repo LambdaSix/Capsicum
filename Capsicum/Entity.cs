@@ -192,6 +192,25 @@ namespace Capsicum {
             return this;
         }
 
+        /// <summary>Raises the store's <c>Changed</c> for the entity's <typeparamref name="T"/>, after a change made in place through <see cref="Ref{T}"/>.</summary>
+        /// <exception cref="ComponentNotRegisteredException">The entity has no <typeparamref name="T"/>.</exception>
+        public void Dirty<T>() where T : struct, IComponent => RaiseChanged<T>(null);
+
+        /// <summary>Raises the store's <c>Changed</c> for the entity's <typeparamref name="T"/>, naming <paramref name="field"/> as the one member that changed.</summary>
+        /// <exception cref="ArgumentException"><paramref name="field"/> is null or empty.</exception>
+        /// <exception cref="ComponentNotRegisteredException">The entity has no <typeparamref name="T"/>.</exception>
+        public void DirtyField<T>(string field) where T : struct, IComponent {
+            ArgumentException.ThrowIfNullOrEmpty(field);
+            RaiseChanged<T>(field);
+        }
+
+        private void RaiseChanged<T>(string field) where T : struct, IComponent {
+            Pool.CheckWrite<T>();
+            if (!IsEnabled || !Pool.Contains<T>(Handle.Index))
+                throw new ComponentNotRegisteredException(this, $"Component '{typeof(T).Name}' is not registered");
+            Pool.StructStore<T>().Dirty(this, field);
+        }
+
         private ref T StructSlot<T>() where T : struct, IComponent {
             if (!IsEnabled || !Pool.Contains<T>(Handle.Index))
                 throw new ComponentNotRegisteredException(this, $"Component of type '{typeof(T).Name}' was not registered");

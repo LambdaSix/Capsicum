@@ -1,9 +1,13 @@
 #nullable enable
 namespace Capsicum.Systems;
 
+public interface ISystemContext { }
+
+public readonly record struct ValueContext<T>(T Value) : ISystemContext where T : struct;
+
 /// <summary>A unit of tick logic that a <see cref="SystemSchedule{TContext}"/> runs in a fixed place in its order.</summary>
 /// <typeparam name="TContext">What the host hands every system for one run, such as the tick being simulated.</typeparam>
-public interface ISystem<TContext> {
+public interface ISystem<TContext> where TContext : ISystemContext {
     /// <summary>The system's name and declared access; read once, when the schedule is built.</summary>
     SystemDeclaration Declaration { get; }
 

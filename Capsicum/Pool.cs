@@ -180,6 +180,8 @@ namespace Capsicum {
         }
 
         /// <summary>The store for <typeparamref name="T"/> of either kind, creating it on first use; a query names stores this way.</summary>
+        internal bool Holds(int typeId, int index) => typeId < _stores.Length && _stores[typeId] is { } store && store.Has(index);
+
         internal ComponentStore AnyStore<T>() where T : IComponent {
             var id = ComponentType<T>.Id;
             EnsureStoreCapacity(id);

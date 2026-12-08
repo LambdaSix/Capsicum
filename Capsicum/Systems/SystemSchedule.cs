@@ -12,7 +12,7 @@ namespace Capsicum.Systems;
 /// The schedule never reorders: the host's list is the order. It runs on the caller's thread, and a run allocates
 /// nothing beyond what its systems and observer allocate.
 /// </remarks>
-public sealed class SystemSchedule<TContext> {
+public sealed class SystemSchedule<TContext> where TContext : ISystemContext {
     private readonly ISystem<TContext>[] _systems;
     private readonly SystemDeclaration[] _declarations;
     private readonly ISystemObserver? _observer;
