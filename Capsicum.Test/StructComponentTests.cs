@@ -164,8 +164,9 @@ public class StructComponentTests {
         var checker = new SystemAccessChecker();
         var pool = new Pool { AccessChecker = checker };
         var entity = pool.CreateEntity().Add(new Health(1));
+
         void Run(Type[] reads, Type[] writes, Action body) =>
-            new SystemSchedule<int>([new Body(reads, writes, body)], checker: checker).Run(0);
+            new SystemSchedule<ValueContext<int>>([new Body(reads, writes, body)], checker: checker).Run(new(0));
 
         Run([typeof(Health)], [typeof(Health)], () => entity.Ref<Health>().Points++);
         Run([typeof(Health)], [], () => _ = entity.Read<Health>().Points);
@@ -177,10 +178,10 @@ public class StructComponentTests {
         Assert.That(entity.Read<Health>().Points, Is.EqualTo(2), "only the declared update ran");
     }
 
-    private sealed class Body(Type[] reads, Type[] writes, Action body) : ISystem<int> {
+    private sealed class Body(Type[] reads, Type[] writes, Action body) : ISystem<ValueContext<int>> {
         public SystemDeclaration Declaration { get; } = SystemDeclaration.Create("body", reads, writes);
 
-        public int Run(in int context) {
+        public int Run(in ValueContext<int> context) {
             body();
             return 0;
         }

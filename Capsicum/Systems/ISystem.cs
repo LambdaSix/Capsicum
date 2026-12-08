@@ -3,6 +3,8 @@ namespace Capsicum.Systems;
 
 public interface ISystemContext { }
 
+public readonly record struct Context<T>(T Value) : ISystemContext;
+
 public readonly record struct ValueContext<T>(T Value) : ISystemContext where T : struct;
 
 /// <summary>A unit of tick logic that a <see cref="SystemSchedule{TContext}"/> runs in a fixed place in its order.</summary>

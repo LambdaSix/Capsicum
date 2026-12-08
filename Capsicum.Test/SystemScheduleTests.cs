@@ -8,7 +8,7 @@ namespace Capsicum.Test;
 
 [TestFixture]
 public class SystemScheduleTests {
-    private sealed class Tick {
+    private sealed class Tick : ISystemContext {
         public readonly List<string> Ran = [];
     }
 

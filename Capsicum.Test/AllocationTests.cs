@@ -11,7 +11,7 @@ namespace Capsicum.Test {
         private const int EntityCount = 64;
         private const int Iterations = 200;
 
-        private readonly struct Tick {
+        private readonly struct Tick : ISystemContext {
             public Tick(Pool pool, EventBuffer<int> hits) {
                 Pool = pool;
                 Hits = hits;

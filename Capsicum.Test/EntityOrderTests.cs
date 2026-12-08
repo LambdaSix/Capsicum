@@ -164,7 +164,7 @@ public class EntityOrderTests {
         var pool = new Pool { AccessChecker = checker };
         var order = pool.OrderBy<Serial>();
         pool.CreateEntity().Add(new Serial(1)).Add(new Health(1));
-        void Run(Type[] reads, Action body) => new SystemSchedule<int>([new Body(reads, body)], checker: checker).Run(0);
+        void Run(Type[] reads, Action body) => new SystemSchedule<ValueContext<int>>([new Body(reads, body)], checker: checker).Run(new (0));
         var walked = 0;
 
         Run([typeof(Serial)], () => { foreach (var _ in order) walked++; });
@@ -175,10 +175,10 @@ public class EntityOrderTests {
         Assert.Throws<UndeclaredAccessException>(() => Run([typeof(Health)], () => { foreach (var _ in order.Where(pool.Query().With<Health>())) walked++; }));
     }
 
-    private sealed class Body(Type[] reads, Action body) : ISystem<int> {
+    private sealed class Body(Type[] reads, Action body) : ISystem<ValueContext<int>> {
         public SystemDeclaration Declaration { get; } = SystemDeclaration.Create("body", reads, []);
 
-        public int Run(in int context) {
+        public int Run(in ValueContext<int> context) {
             body();
             return 0;
         }

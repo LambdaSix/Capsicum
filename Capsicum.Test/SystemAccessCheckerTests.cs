@@ -11,20 +11,20 @@ namespace Capsicum.Test;
 public class SystemAccessCheckerTests {
     private readonly record struct Hit(int Damage);
 
-    private sealed class Probe(string name, Type[] reads, Type[] writes, Action<Entity> body) : ISystem<Entity> {
+    private sealed class Probe(string name, Type[] reads, Type[] writes, Action<Entity> body) : ISystem<Context<Entity>> {
         public SystemDeclaration Declaration { get; } = SystemDeclaration.Create(name, reads, writes);
 
-        public int Run(in Entity context) {
-            body(context);
+        public int Run(in Context<Entity> context) {
+            body(context.Value);
             return 1;
         }
     }
 
-    private sealed class Adapter(string name, Action<Entity> body) : ISystem<Entity> {
+    private sealed class Adapter(string name, Action<Entity> body) : ISystem<Context<Entity>> {
         public SystemDeclaration Declaration { get; } = SystemDeclaration.Unchecked(name);
 
-        public int Run(in Entity context) {
-            body(context);
+        public int Run(in Context<Entity> context) {
+            body(context.Value);
             return 1;
         }
     }
@@ -41,7 +41,7 @@ public class SystemAccessCheckerTests {
     }
 
     private void RunChecked(Type[] reads, Type[] writes, Action<Entity> body) =>
-        new SystemSchedule<Entity>([new Probe("probe", reads, writes, body)], checker: _checker).Run(_entity);
+        new SystemSchedule<Context<Entity>>([new Probe("probe", reads, writes, body)], checker: _checker).Run(new (_entity));
 
     [Test]
     public void ADeclaredReadPassesAndAnUndeclaredOneThrows() {
@@ -121,11 +121,11 @@ public class SystemAccessCheckerTests {
 
     [Test]
     public void TheOuterDeclarationAppliesAgainAfterANestedSchedule() {
-        var inner = new SystemSchedule<Entity>([new Probe("inner", [typeof(OtherComponent)], [], _ => { })], checker: _checker);
+        var inner = new SystemSchedule<Context<Entity>>([new Probe("inner", [typeof(OtherComponent)], [], _ => { })], checker: _checker);
 
         var thrown = Assert.Throws<UndeclaredAccessException>(() => RunChecked([typeof(FakeComponent)], [], entity => {
             entity.GetComponent<FakeComponent>();
-            inner.Run(entity);
+            inner.Run(new (entity));
             entity.HasComponent<OtherComponent>();
         }));
 
@@ -170,12 +170,12 @@ public class SystemAccessCheckerTests {
 
     [Test]
     public void AnUncheckedEntryIsNotCheckedButTheSystemsAfterItAre() {
-        var schedule = new SystemSchedule<Entity>([
+        var schedule = new SystemSchedule<Context<Entity>>([
             new Adapter("adapter", entity => entity.ReplaceComponent(new FakeComponent())),
             new Probe("probe", [], [], entity => entity.GetComponent<FakeComponent>())
         ], checker: _checker);
 
-        var thrown = Assert.Throws<UndeclaredAccessException>(() => schedule.Run(_entity));
+        var thrown = Assert.Throws<UndeclaredAccessException>(() => schedule.Run(new (_entity)));
 
         Assert.That(thrown!.System.Name, Is.EqualTo("probe"));
         Assert.That(thrown.IsWrite, Is.False);
@@ -183,13 +183,13 @@ public class SystemAccessCheckerTests {
 
     [Test]
     public void ASystemAnUncheckedEntryRunsIsHeldToItsOwnDeclaration() {
-        var inner = new SystemSchedule<Entity>([new Probe("inner", [typeof(OtherComponent)], [], entity => entity.GetComponent<FakeComponent>())], checker: _checker);
-        var outer = new SystemSchedule<Entity>([new Adapter("adapter", entity => {
+        var inner = new SystemSchedule<Context<Entity>>([new Probe("inner", [typeof(OtherComponent)], [], entity => entity.GetComponent<FakeComponent>())], checker: _checker);
+        var outer = new SystemSchedule<Context<Entity>>([new Adapter("adapter", entity => {
             entity.GetComponent<FakeComponent>();
-            inner.Run(entity);
+            inner.Run(new (entity));
         })], checker: _checker);
 
-        var thrown = Assert.Throws<UndeclaredAccessException>(() => outer.Run(_entity));
+        var thrown = Assert.Throws<UndeclaredAccessException>(() => outer.Run(new (_entity)));
 
         Assert.That(thrown!.System.Name, Is.EqualTo("inner"));
         Assert.That(thrown.Type, Is.EqualTo(typeof(FakeComponent)));
