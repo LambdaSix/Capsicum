@@ -30,20 +30,28 @@ public interface ICancellableEvent {
 public sealed class EntityEventBus {
     private readonly Dictionary<Type, object> _broadcast = new();
     private readonly Dictionary<Type, object> _directed = new();
+    private bool _sealed;
 
     /// <summary>Holds each subscriber to its declaration while it runs; null, the default, checks nothing.</summary>
     public SystemAccessChecker? AccessChecker { get; set; }
 
+    /// <summary>Refuses every later subscription, so the subscribers stay those made before.</summary>
+    public void Seal() => _sealed = true;
+
     /// <summary>Subscribes <paramref name="handler"/> to every <typeparamref name="TEvent"/> raised without an entity.</summary>
+    /// <exception cref="InvalidOperationException">The bus is sealed.</exception>
     public void Subscribe<TEvent>(int order, BroadcastEventHandler<TEvent> handler, SystemDeclaration? declaration = null) where TEvent : struct {
         ArgumentNullException.ThrowIfNull(handler);
+        ThrowIfSealed();
         _broadcast[typeof(TEvent)] = Insert(Broadcasts<TEvent>(), new BroadcastSubscription<TEvent>(order, declaration, handler));
     }
 
     /// <summary>Subscribes <paramref name="handler"/> to every <typeparamref name="TEvent"/> raised on an entity holding a <typeparamref name="TComponent"/>.</summary>
+    /// <exception cref="InvalidOperationException">The bus is sealed.</exception>
     public void Subscribe<TComponent, TEvent>(int order, DirectedEventHandler<TComponent, TEvent> handler, SystemDeclaration? declaration = null)
         where TComponent : struct, IComponent where TEvent : struct {
         ArgumentNullException.ThrowIfNull(handler);
+        ThrowIfSealed();
         _directed[typeof(TEvent)] = Insert(Directed<TEvent>(), new DirectedSubscription<TComponent, TEvent>(order, declaration, handler));
     }
 
@@ -110,6 +118,10 @@ public sealed class EntityEventBus {
         } finally {
             checker.Exit(outer);
         }
+    }
+
+    private void ThrowIfSealed() {
+        if (_sealed) throw new InvalidOperationException("The event bus is sealed; subscribe before it is.");
     }
 
     private static EntityHandle Live(Entity entity) {
