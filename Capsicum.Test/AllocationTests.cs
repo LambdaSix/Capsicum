@@ -308,5 +308,28 @@ namespace Capsicum.Test {
             Assert.That(released.Count, Is.Zero);
             Assert.That(bytes, Is.EqualTo(0));
         }
+
+        [Test]
+        public void ASubscriberToEntityRemovingSeesEachEntityBeforeReleaseAndAllocatesNothing() {
+            var seen = new List<int>(EntityCount);
+            long Release(Pool pool) {
+                var entities = new Entity[EntityCount];
+                for (var i = 0; i < entities.Length; i++) entities[i] = pool.CreateEntity().AddComponent(new FakeComponent());
+                seen.Clear();
+                var before = GC.GetAllocatedBytesForCurrentThread();
+                for (var i = 0; i < entities.Length; i++) pool.RecycleEntity(entities[i]);
+                return GC.GetAllocatedBytesForCurrentThread() - before;
+            }
+
+            var pool = new Pool();
+            pool.EntityRemoving += entity => {
+                if (entity.HasComponent<FakeComponent>()) seen.Add(entity.Handle.Index);
+            };
+            Release(pool);
+            var bytes = Release(pool);
+
+            Assert.That(seen, Has.Count.EqualTo(EntityCount), "the components are still there when it is raised");
+            Assert.That(bytes, Is.EqualTo(0));
+        }
     }
 }

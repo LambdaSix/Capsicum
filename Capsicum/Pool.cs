@@ -37,6 +37,9 @@ namespace Capsicum {
         /// <summary>Raised before <see cref="RemoveEntity"/> releases an entity.</summary>
         public event EventHandler<PoolChanged> OnEntityRemoving;
 
+        /// <summary>Raised before an entity's components are released, with no event object, so a steady churn of entities allocates nothing.</summary>
+        public event Action<Entity> EntityRemoving;
+
         /// <summary>Raised after <see cref="RemoveEntity"/> has released an entity.</summary>
         public event EventHandler<PoolChanged> OnEntityRemoved;
 
@@ -111,6 +114,7 @@ namespace Capsicum {
             if (!HasEntity(entity))
                 throw new EntityNotInPoolException(entity, "Could not remove entity");
 
+            EntityRemoving?.Invoke(entity);
             OnEntityRemoving?.Invoke(this, new PoolChanged(this, entity));
             Release(entity, notifyComponents);
             OnEntityRemoved?.Invoke(this, new PoolChanged(this, entity));
