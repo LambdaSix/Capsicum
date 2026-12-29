@@ -34,6 +34,10 @@ public sealed class EntityIndex<TKey> where TKey : notnull {
     /// </remarks>
     public Dictionary<TKey, EntityHandle>.KeyCollection Keys => _handles.Keys;
 
+    /// <summary>A live, unordered view of registered handles, including stale handles and one entry per key.</summary>
+    /// <remarks>Direct enumeration allocates nothing. Do not mutate the index during enumeration.</remarks>
+    public Dictionary<TKey, EntityHandle>.ValueCollection Handles => _handles.Values;
+
     /// <summary>Whether the key is registered, even if its entity has been released.</summary>
     public bool ContainsKey(TKey key) => _handles.ContainsKey(key);
 
@@ -45,10 +49,13 @@ public sealed class EntityIndex<TKey> where TKey : notnull {
     /// <exception cref="ArgumentException">The entity is released or belongs to another pool, even if the key is registered.</exception>
     public bool TryAdd(TKey key, Entity entity) => _handles.TryAdd(key, LiveHandle(entity));
 
+    /// <summary>Returns the handle stored for this key, even if the entity has been released.</summary>
+    public bool TryGetHandle(TKey key, out EntityHandle handle) => _handles.TryGetValue(key, out handle);
+
     /// <summary>Resolves the registered handle, returning false and a null entity for a missing key or released entity.</summary>
     public bool TryGet(TKey key, [NotNullWhen(true)] out Entity? entity) {
         entity = null;
-        return _handles.TryGetValue(key, out var handle) && _pool.TryGetEntity(handle, out entity);
+        return TryGetHandle(key, out var handle) && _pool.TryGetEntity(handle, out entity);
     }
 
     /// <summary>Removes a live or stale registration and returns whether the key was registered.</summary>

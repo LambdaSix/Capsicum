@@ -225,8 +225,10 @@ if (players.TryGet("ada", out var current)) Console.WriteLine(current.Handle);
 players.Remove("Ada"); // leaves the entity alive
 ```
 
-The index stores handles. After release, `TryGet` fails but `Count`, `ContainsKey` and the unordered
-`Keys` view still include the registration. Remove the key or clear the index before reusing it.
+Use `TryGet` to resolve a live entity. Use `TryGetHandle` to compare the original registration even after release.
+The unordered `Keys` and `Handles` views enumerate all registrations without allocating.
+Each key contributes one handle, so multiple keys can yield the same handle.
+Release leaves `Count` and `ContainsKey` unchanged. Remove the key or clear the index before reusing it.
 For duplicate keys, `Add` throws and `TryAdd` returns false. Both reject foreign or released entities.
 
 ### Events

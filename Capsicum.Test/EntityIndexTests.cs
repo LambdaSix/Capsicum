@@ -41,12 +41,15 @@ public sealed class EntityIndexTests {
         Assert.That(index.TryGet(1, out var found), Is.True);
         Assert.That(found, Is.SameAs(entity));
         Assert.That(index.Count, Is.EqualTo(2));
+        var handles = index.Handles;
+        Assert.That(handles, Is.EquivalentTo(new[] { entity.Handle, entity.Handle }));
         var keys = index.Keys;
         Assert.That(keys, Is.EquivalentTo(new[] { 1, 2 }));
 
         index.Clear();
         Assert.That(index.Count, Is.Zero);
         Assert.That(keys, Is.Empty);
+        Assert.That(handles, Is.Empty);
         Assert.That(index.TryGet(1, out _), Is.False);
         Assert.That(pool.IsAlive(entity.Handle), Is.True);
     }
@@ -86,10 +89,14 @@ public sealed class EntityIndexTests {
         Assert.That(index.Count, Is.EqualTo(1));
         Assert.That(index.ContainsKey(1), Is.True);
         Assert.That(index.Keys, Does.Contain(1));
+        Assert.That(index.TryGetHandle(1, out var registered), Is.True);
+        Assert.That(registered, Is.EqualTo(handle));
+        Assert.That(index.Handles, Does.Contain(handle));
         Assert.That(index.TryAdd(1, next), Is.False);
         Assert.Throws<ArgumentException>(() => index.Add(1, next));
         Assert.That(index.Remove(1), Is.True);
         Assert.That(index.ContainsKey(1), Is.False);
+        Assert.That(index.TryGetHandle(1, out _), Is.False);
         Assert.That(index.Count, Is.Zero);
         index.Add(1, next);
         Assert.That(index.TryGet(1, out found), Is.True);
@@ -97,7 +104,7 @@ public sealed class EntityIndexTests {
     }
 
     [Test]
-    public void Enumerating_keys_directly_allocates_nothing() {
+    public void Enumerating_keys_and_handles_directly_allocates_nothing() {
         const int iterations = 1000;
         var pool = new Pool();
         var index = new EntityIndex<int>(pool);
@@ -106,17 +113,20 @@ public sealed class EntityIndexTests {
 
         int Run() {
             var sum = 0;
-            for (var i = 0; i < iterations; i++)
+            for (var i = 0; i < iterations; i++) {
                 foreach (var key in index.Keys)
                     sum += key;
+                foreach (var handle in index.Handles)
+                    if (pool.IsAlive(handle)) sum++;
+            }
             return sum;
         }
 
-        Assert.That(Run(), Is.EqualTo(3 * iterations));
+        Assert.That(Run(), Is.EqualTo(5 * iterations));
         var before = GC.GetAllocatedBytesForCurrentThread();
         var sum = Run();
         var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
-        Assert.That(sum, Is.EqualTo(3 * iterations));
+        Assert.That(sum, Is.EqualTo(5 * iterations));
         Assert.That(allocated, Is.Zero);
     }
 
@@ -129,7 +139,8 @@ public sealed class EntityIndexTests {
 
         bool Cycle(int key) {
             index.Add(key, entity);
-            return index.TryGet(key, out var found) && found == entity && index.Remove(key)
+            return index.TryGetHandle(key, out var handle) && handle == entity.Handle
+                && index.TryGet(key, out var found) && found == entity && index.Remove(key)
                 && !index.TryGet(key, out _) && index.TryAdd(key, entity) && index.Remove(key);
         }
 
