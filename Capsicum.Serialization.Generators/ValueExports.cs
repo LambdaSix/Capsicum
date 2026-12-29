@@ -56,12 +56,11 @@ internal sealed class ValueExports {
             var definition = codec.OriginalDefinition;
             if (!codec.IsUnboundGenericType || definition is not { Arity: 1, ContainingType: null })
                 throw new ShapeError(member, "An open export requires a top-level open codec with one type parameter.");
+            var valueDefinition = value.OriginalDefinition;
             var parameter = definition.TypeParameters[0];
-            if (parameter.HasConstructorConstraint || parameter.HasReferenceTypeConstraint ||
-                parameter.HasValueTypeConstraint || parameter.HasUnmanagedTypeConstraint ||
-                parameter.HasNotNullConstraint || parameter.AllowsRefLikeType || !parameter.ConstraintTypes.IsEmpty)
-                throw new ShapeError(member, "An open export requires an unconstrained codec type parameter.");
-            if (!SerializerEmitter.ValidCodec(definition, value.OriginalDefinition.Construct(parameter), SymbolEqualityComparer.Default))
+            if (!CompatibleOpenConstraints(valueDefinition.TypeParameters[0], parameter))
+                throw new ShapeError(member, "Open export parameters must both be unconstrained or declare the same non-generic base class as their only constraint.");
+            if (!SerializerEmitter.ValidCodec(definition, valueDefinition.Construct(parameter), SymbolEqualityComparer.Default))
                 throw InvalidCodec(value, member);
             codec = definition.Construct(value.TypeArguments, value.TypeArgumentNullableAnnotations);
         }
@@ -75,6 +74,22 @@ internal sealed class ValueExports {
         return (codec.ToDisplayString(SerializerEmitter.Format),
             structural ? representation : SerializerEmitter.CodecSchema(representation));
     }
+
+    private static bool CompatibleOpenConstraints(ITypeParameterSymbol value, ITypeParameterSymbol codec) {
+        if (HasOtherConstraints(value) || HasOtherConstraints(codec)) return false;
+        if (value.ConstraintTypes.IsEmpty && codec.ConstraintTypes.IsEmpty) return true;
+
+        return value.ConstraintTypes.Length == 1 && codec.ConstraintTypes.Length == 1 &&
+            value.ConstraintTypes[0] is INamedTypeSymbol { TypeKind: TypeKind.Class, IsGenericType: false } baseClass &&
+            baseClass.SpecialType is not (SpecialType.System_Enum or SpecialType.System_Delegate or SpecialType.System_MulticastDelegate) &&
+            SymbolEqualityComparer.Default.Equals(baseClass, codec.ConstraintTypes[0]) &&
+            value.ConstraintNullableAnnotations[0] == codec.ConstraintNullableAnnotations[0];
+    }
+
+    private static bool HasOtherConstraints(ITypeParameterSymbol parameter) =>
+        parameter.HasConstructorConstraint || parameter.HasReferenceTypeConstraint ||
+        parameter.HasValueTypeConstraint || parameter.HasUnmanagedTypeConstraint ||
+        parameter.HasNotNullConstraint || parameter.AllowsRefLikeType;
 
     private static ShapeError InvalidCodec(INamedTypeSymbol value, ISymbol member) =>
         new(member, $"Export a public IValueCodec<{value}> with a nonblank representation.");

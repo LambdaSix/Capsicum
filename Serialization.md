@@ -150,9 +150,11 @@ An explicit field codec still wins. Give it a separate ID when it coexists with 
 Overlapping closed and open exports or duplicate open exports produce CAP001 on use.
 The compiler can coalesce identical declarations when it emits assembly metadata.
 
-Use a public top-level struct and a public top-level handwritten codec with one unconstrained
-parameter. For example, adding `where T : class` to `ReferenceCodec<T>` produces CAP001 on use,
-even for `Reference<string>`. Use a closed field codec for constrained or differently shaped mappings.
+Use a public top-level struct and a public top-level handwritten codec, each with one type parameter.
+Both parameters can be unconstrained or declare the same non-generic base class as their sole constraint.
+For example, both declarations can use `where T : Definition` for an abstract class `Definition`.
+Additional, mismatched or unsupported constraints produce CAP001 on the consuming member.
+Use a closed field codec for those constraints or for differently shaped mappings.
 
 All closed forms share the exported wire ID. Changing only the type argument leaves the schema
 unchanged. Use this export for codecs whose arguments share wire semantics. Change the ID when

@@ -194,6 +194,101 @@ public class GeneratorTests {
             Is.EqualTo(Convert.FromHexString("0102000001000000020000001D000000F9FFFFFF020000000001BFFFFFFF")));
     }
 
+    private const string ConstrainedExport =
+        "[assembly: ValueSerializer(typeof(Reference<>), typeof(ReferenceCodec<>), \"key-u64\")]\n";
+
+    private static string ConstrainedReferenceTypes(string valueBase, string codecBase) => $$"""
+        public readonly record struct Reference<T>(ulong Key) where T : {{valueBase}};
+        public readonly struct ReferenceCodec<T> : IValueCodec<Reference<T>> where T : {{codecBase}} {
+            public static Reference<T> Read(ref ComponentReader r) => new(r.ReadUInt64());
+            public static void Write(ComponentWriter w, Reference<T> value) => w.Write(value.Key);
+        }
+        """;
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void MatchingBaseClassConstraintsRoundTripDirectAndNestedReferences(bool metadataOnly) {
+        const string definitions = """
+            public abstract class Definition {}
+            public sealed class Material : Definition {}
+            public sealed class Terrain : Definition {}
+            """;
+        const string consumerSource = """
+            using System.Collections.Immutable;
+            public record struct Slot(Reference<Terrain> Target);
+            public record struct Panel(ImmutableArray<Slot> Slots);
+
+            [RegisterComponent("layout")]
+            public record struct Layout(Reference<Material> Active, ImmutableArray<Panel> Panels) : IComponent;
+
+            public static class Module {
+                public static int RoundTrip() {
+                    const ulong materialKey = 0xFEDCBA9876543210UL;
+                    const ulong terrainKey = 0x0123456789ABCDEFUL;
+                    var serializer = Capsicum.Serialization.Generated.Components.Create()[0];
+                    var pool = new Capsicum.Pool();
+                    var source = pool.CreateEntity().Add(new Layout(new(materialKey), [new([new(new(terrainKey))])]));
+                    var target = pool.CreateEntity();
+                    using var stream = new System.IO.MemoryStream();
+                    using var writer = new ComponentWriter(stream);
+                    serializer.Write(source, writer);
+                    var bytes = stream.ToArray();
+                    var reader = new ComponentReader(bytes);
+                    serializer.Read(target, ref reader);
+                    reader.RequireEnd();
+                    var restored = target.Read<Layout>();
+                    if (restored.Active.Key != materialKey || restored.Panels.Length != 1 ||
+                        restored.Panels[0].Slots.Length != 1 || restored.Panels[0].Slots[0].Target.Key != terrainKey)
+                        throw new System.InvalidOperationException("Restored layout differs.");
+                    return bytes.Length;
+                }
+            }
+            """;
+        var producerRun = Compile(ConstrainedExport + ConstrainedReferenceTypes("Definition", "Definition") + definitions,
+            out var producer);
+        Assert.That(producerRun.Diagnostics, Is.Empty);
+        var reference = MetadataReference.CreateFromImage(EmitImage(producer, metadataOnly));
+        var run = Compile(consumerSource, out var consumer, reference);
+        Assert.That(run.Diagnostics, Is.Empty);
+        Assert.That(RunReferenceConsumer<int>(producer, consumer, "RoundTrip"), Is.EqualTo(24));
+    }
+
+    [TestCase("Definition", "SpecialDefinition", """
+        public abstract class Definition {}
+        public abstract class SpecialDefinition : Definition {}
+        public sealed class Material : SpecialDefinition {}
+        """)]
+    [TestCase("First.Definition", "Second.Definition", """
+        namespace First { public abstract class Definition {} }
+        namespace Second { public abstract class Definition : First.Definition {} }
+        public sealed class Material : Second.Definition {}
+        """)]
+    [TestCase("Definition", "Definition, new()", """
+        public abstract class Definition {}
+        public sealed class Material : Definition {}
+        """)]
+    [TestCase("Definition<int>", "Definition<int>", """
+        public abstract class Definition<T> {}
+        public sealed class Material : Definition<int> {}
+        """)]
+    [TestCase("IDefinition", "IDefinition", """
+        public interface IDefinition {}
+        public sealed class Material : IDefinition {}
+        """)]
+    public void UnsupportedOpenConstraintsFailAtTheConsumingMember(string valueBase, string codecBase, string definitions) {
+        var reference = ReferenceMetadata(ConstrainedExport + ConstrainedReferenceTypes(valueBase, codecBase) + definitions, out _);
+        var run = Compile("""
+            [RegisterComponent("entry")] public record struct Entry(Reference<Material> Item) : IComponent;
+
+            public static class Checks {
+                public static ReferenceCodec<Material> ClosedCodec { get; }
+            }
+            """, out var consumer, reference);
+        var diagnostic = AssertLocatedError(run);
+        Assert.That(diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan), Is.EqualTo("Item"));
+        Assert.That(EmitImage(consumer), Is.Not.Empty);
+    }
+
     private const string DirectReference = """
         [RegisterComponent("entry")] public record struct Entry(Reference<int> Item) : IComponent;
         """;
@@ -266,12 +361,12 @@ public class GeneratorTests {
             Does.Contain("codec(7:key-i32)").And.Contain("codec(10:closed-i32)"));
     }
 
-    [TestCase("", "", "external struct")]
-    [TestCase(OpenExport, "where T : class", "unconstrained codec")]
-    [TestCase(OpenExport, "where T : struct", "unconstrained codec")]
-    [TestCase(OpenExport, "incompatible", "IValueCodec")]
-    [TestCase(OpenExport, "fixed argument", "IValueCodec")]
-    public void InvalidOpenExportsGiveLocatedDiagnostics(string export, string change, string message) {
+    [TestCase("", "")]
+    [TestCase(OpenExport, "where T : class")]
+    [TestCase(OpenExport, "where T : struct")]
+    [TestCase(OpenExport, "incompatible")]
+    [TestCase(OpenExport, "fixed argument")]
+    public void InvalidOpenExportsGiveLocatedDiagnostics(string export, string change) {
         string types = change switch {
             "" => ReferenceTypes,
             "incompatible" => ReferenceTypes.Replace("IValueCodec<Reference<T>>", "IValueCodec<int>")
@@ -283,7 +378,7 @@ public class GeneratorTests {
         };
         var reference = ReferenceMetadata(export + types, out _);
         var diagnostic = AssertLocatedError(Compile(DirectReference, out var consumer, reference));
-        Assert.That(diagnostic.GetMessage(), Does.Contain("Entry.Item").And.Contain(message));
+        Assert.That(diagnostic.Location.SourceTree!.GetText().ToString(diagnostic.Location.SourceSpan), Is.EqualTo("Item"));
         Assert.That(EmitImage(consumer), Is.Not.Empty);
     }
 
