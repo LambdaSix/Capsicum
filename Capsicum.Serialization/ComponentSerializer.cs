@@ -61,7 +61,9 @@ public abstract class ComponentSerializer<T>(string name, ImmutableArray<Compone
 
     public sealed override void Write(Entity entity, ComponentWriter writer) {
         Check(entity);
-        Encode(Get(entity), writer);
+        T value = Get(entity);
+        writer.BeginPayload();
+        Encode(value, writer);
     }
 
     public sealed override void Read(Entity entity, ref ComponentReader reader) =>
@@ -69,7 +71,9 @@ public abstract class ComponentSerializer<T>(string name, ImmutableArray<Compone
 
     public sealed override void WriteField(Entity entity, int index, ComponentWriter writer) {
         Check(entity, index);
-        EncodeField(Get(entity), index, writer);
+        T value = Get(entity);
+        writer.BeginPayload();
+        EncodeField(value, index, writer);
     }
 
     public sealed override void ReadField(Entity entity, int index, ref ComponentReader reader) =>

@@ -233,9 +233,9 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
         string read = $"r.ReadArray<{element.ToDisplayString(Format)}>(R{id})";
         if (immutable) read = $"global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray({read})";
         string guard = immutable
-            ? "if (value.IsDefault) { w.Write(0); return; }"
+            ? "if (value.IsDefault) { w.WriteArrayLength(0); return; }"
             : "global::System.ArgumentNullException.ThrowIfNull(value);";
-        return ($"array({schema})", $"{guard} w.Write(value.Length); foreach (var item in value) W{id}(w, item);", read);
+        return ($"array({schema})", $"{guard} w.WriteArrayLength(value.Length); foreach (var item in value) W{id}(w, item);", read);
     }
 
     private WireCode StructuralValue(INamedTypeSymbol nested, string type, ISymbol member) {

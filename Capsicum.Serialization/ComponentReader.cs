@@ -7,18 +7,13 @@ public delegate T ReadElement<T>(ref ComponentReader reader);
 
 /// <summary>Reads within one caller-supplied payload with a cumulative array element budget.</summary>
 public ref struct ComponentReader {
-    private static readonly UTF8Encoding Utf8 = new(false, true);
     private ReadOnlySpan<byte> _bytes;
-    private int _elements;
-    private readonly int _stringBytes;
+    private PayloadLimits _limits;
 
-    public ComponentReader(ReadOnlySpan<byte> bytes, int maxElements = 4096, int maxStringBytes = 16384,
-        object? context = null) {
-        ArgumentOutOfRangeException.ThrowIfNegative(maxElements);
-        ArgumentOutOfRangeException.ThrowIfNegative(maxStringBytes);
+    public ComponentReader(ReadOnlySpan<byte> bytes, int maxElements = PayloadLimits.DefaultMaxElements,
+        int maxStringBytes = PayloadLimits.DefaultMaxStringBytes, object? context = null) {
         _bytes = bytes;
-        _elements = maxElements;
-        _stringBytes = maxStringBytes;
+        _limits = new PayloadLimits(maxElements, maxStringBytes);
         Context = context;
     }
 
@@ -66,9 +61,9 @@ public ref struct ComponentReader {
             if ((shift == 28 && part > 7) || (shift != 0 && part == 0)) break;
             length |= (part & 127) << shift;
             if (part >= 128) continue;
-            if (length > _stringBytes) throw new InvalidDataException("String exceeds byte limit.");
+            _limits.CheckStringLength(length);
             try {
-                return Utf8.GetString(ReadBytes(length));
+                return PayloadLimits.Utf8.GetString(ReadBytes(length));
             } catch (DecoderFallbackException error) {
                 throw new InvalidDataException("Invalid UTF-8.", error);
             }
@@ -78,9 +73,7 @@ public ref struct ComponentReader {
 
     public T[] ReadArray<T>(ReadElement<T> read) {
         int count = ReadInt32();
-        if ((uint)count > (uint)_elements || count > Array.MaxLength)
-            throw new InvalidDataException($"Invalid array length {count}.");
-        _elements -= count;
+        _limits.ConsumeArrayLength(count);
         if (count == 0) return [];
         var result = new T[count];
         for (int i = 0; i < count; i++) result[i] = read(ref this);
