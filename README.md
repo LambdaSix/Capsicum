@@ -34,6 +34,7 @@ pauses matter.
 - **Per-system observer hook** for timing, allocation and entities visited, without Capsicum reading a clock.
 - **Bounded event buffers.** Same-run delivery, a fixed capacity that refuses instead of growing, and a count of events left unread.
 - **Binary serialization** for components that implement `ISerializableComponent`.
+- **[Optional registered serialization](Serialization.md)** for stable names, typed payloads and positional field patches.
 
 ## Getting Started
 
