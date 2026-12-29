@@ -8,7 +8,8 @@ using Microsoft.CodeAnalysis.CSharp;
 
 namespace Capsicum.Serialization.Generators;
 
-internal sealed class SerializerEmitter(INamedTypeSymbol component) {
+internal sealed class SerializerEmitter(INamedTypeSymbol component,
+    Action<string, INamedTypeSymbol, ITypeSymbol, ISymbol> checkCodec) {
     private const string Runtime = "global::Capsicum.Serialization.";
     private const string Reader = Runtime + "ComponentReader";
     private const string Writer = Runtime + "ComponentWriter";
@@ -126,6 +127,7 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component) {
                 !codec.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == "Capsicum.Serialization.IValueCodec<T>" &&
                     SymbolEqualityComparer.IncludeNullability.Equals(data, i.TypeArguments[0])))
                 throw new ShapeError(member, $"Specify a top-level accessible IValueCodec<{type}> and a stable CodecId.");
+            checkCodec(key!, codec, data, member);
             string args = $"<{type}, {codec.ToDisplayString(Format)}>";
             return ($"codec({Number(key!.Length)}:{key})", $"w.WriteValue{args}(value);", $"r.ReadValue{args}()");
         }
