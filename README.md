@@ -210,8 +210,24 @@ if (pool.TryGetEntity(handle, out var live)) {
 pool.IsAlive(handle);                           // false once the entity is released
 ```
 
-Released slot indices are reused first-in first-out with their generation incremented. `Entity` objects
-are never reused: a released entity reports no components and refuses new ones.
+Released slot indices are reused first-in first-out with their generation incremented.
+`Destroy` and `RemoveEntity` retire the object. `RecycleEntity` also lets the pool reuse the object,
+so keep a handle across releases.
+
+### Entity indexes
+
+Use an `EntityIndex<TKey>` to find live entities by application keys in one pool.
+
+```csharp
+var players = new EntityIndex<string>(pool, capacity: 64, comparer: StringComparer.OrdinalIgnoreCase);
+players.Add("Ada", player);
+if (players.TryGet("ada", out var current)) Console.WriteLine(current.Handle);
+players.Remove("Ada"); // leaves the entity alive
+```
+
+The index stores handles. After release, `TryGet` fails but `Count`, `ContainsKey` and the unordered
+`Keys` view still include the registration. Remove the key or clear the index before reusing it.
+For duplicate keys, `Add` throws and `TryAdd` returns false. Both reject foreign or released entities.
 
 ### Events
 
