@@ -55,3 +55,14 @@ public static class ExampleModule {
         return serializer.Schema;
     }
 }
+
+[GenerateValueSerializer]
+public struct Position {
+    public decimal X { get; private set; }
+    public decimal Y { get; private set; }
+
+    public Position(decimal y, decimal x) {
+        X = x;
+        Y = y;
+    }
+}

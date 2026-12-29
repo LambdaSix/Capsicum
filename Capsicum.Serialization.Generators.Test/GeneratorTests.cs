@@ -204,4 +204,74 @@ public class GeneratorTests {
         var diagnostic = AssertLocatedError(run);
         Assert.That(diagnostic.GetMessage(), Does.Contain(expected));
     }
+
+    [Test]
+    public void LocalAndImportedExportsShareCodecsAndExpandedSchemas() {
+        const string values = """
+            [GenerateValueSerializer] public record struct Box(Point?[] Points);
+            [GenerateValueSerializer] public readonly record struct Point(int X, int Y);
+            """;
+        const string consumer = """
+            [RegisterComponent("shape")] public record struct Shape(Box Bounds) : IComponent;
+            """;
+        var producer = Compile(values, out var dependency);
+        Assert.That(producer.Diagnostics, Is.Empty);
+        using var stream = new MemoryStream();
+        var emitted = dependency.Emit(stream, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(
+            metadataOnly: true, includePrivateMembers: false));
+        Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
+        var imported = Compile(consumer, out var result, MetadataReference.CreateFromImage(stream.ToArray()));
+        Assert.That(imported.Diagnostics, Is.Empty);
+        Assert.That(result.Emit(Stream.Null).Success, Is.True);
+        var local = Compile(values + "\n" + consumer, out var combined);
+        Assert.That(local.Diagnostics, Is.Empty);
+        Assert.That(combined.Emit(Stream.Null).Success, Is.True);
+        var source = imported.GeneratedTrees.Single().ToString();
+        Assert.That(source, Is.EqualTo(local.GeneratedTrees.Single(t => t.FilePath.EndsWith("Components.g.cs")).ToString()));
+        Assert.That(source, Does.Contain("global::BoxValueCodec").And.Contain("{Points:array(?{X:Int32,Y:Int32})}"));
+    }
+
+    [TestCase("[GenerateValueSerializer] public record struct V(int X); public class VValueCodec {}", "already in use")]
+    [TestCase("[GenerateValueSerializer] internal struct V { public int X; }", "public")]
+    [TestCase("[GenerateValueSerializer] public struct V { public readonly int X; }", "constructor")]
+    [TestCase("[GenerateValueSerializer] public record struct V(V[] Values);", "Recursive")]
+    [TestCase("[GenerateValueSerializer] public struct V { [DataField(0)] private int X; }", "accessible")]
+    [TestCase("[GenerateValueSerializer] public struct V { [DataField(0), NoSerialize] public int X; }", "NoSerialize")]
+    [TestCase("[RegisterComponent(\"c\")] public record struct C(System.Guid Value) : IComponent;", "external")]
+    public void InvalidValueDeclarationsAreLocated(string source, string message) {
+        Assert.That(AssertLocatedError(Compile(source, out _)).GetMessage(), Does.Contain(message));
+    }
+
+    [TestCase("typeof(int), \"bad\"")]
+    [TestCase("typeof(EntityHandleCodec), \"wrong-type\"")]
+    [TestCase("typeof(Custom), \" \"")]
+    public void InvalidExportsDoNotFallBackToStructuralInference(string arguments) {
+        var run = Compile($$"""
+            [assembly: ValueSerializer(typeof(Point), {{arguments}})]
+            public record struct Point(int X);
+            public struct Custom : IValueCodec<Point> {
+                public static Point Read(ref ComponentReader r) => new(r.ReadInt32());
+                public static void Write(ComponentWriter w, Point value) => w.Write(value.X);
+            }
+            [RegisterComponent("point")] public record struct C(Point?[] Points) : IComponent;
+            """, out _);
+        Assert.That(AssertLocatedError(run).GetMessage(), Does.Contain("C.Points").And.Contain("IValueCodec"));
+    }
+
+    [Test]
+    public void DuplicateExportsFailUnlessTheFieldExplicitlySelectsACodec() {
+        const string exports = """
+            [assembly: ValueSerializer(typeof(Capsicum.EntityHandle), typeof(Custom), "custom")]
+            public struct Custom : IValueCodec<Capsicum.EntityHandle> {
+                public static Capsicum.EntityHandle Read(ref ComponentReader r) => default;
+                public static void Write(ComponentWriter w, Capsicum.EntityHandle value) {}
+            }
+            [RegisterComponent("c")] public struct C : IComponent {
+                [DataField(0)] public Capsicum.EntityHandle Target;
+            }
+            """;
+        Assert.That(AssertLocatedError(Compile(exports, out _)).GetMessage(), Does.Contain("Multiple"));
+        var selected = Generate(exports.Replace("DataField(0)", "DataField(0, Codec = typeof(Custom), CodecId = \"custom\")"));
+        Assert.That(selected.Schema, Does.Contain("codec(6:custom)"));
+    }
 }

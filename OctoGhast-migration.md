@@ -20,8 +20,9 @@ byte fixtures, rejection cases and schema fingerprints establish whether they ca
    Int64 milliseconds. Keep validation and resolution in the game. Adapt existing custom value
    methods explicitly, including any nullable or array framing around those values.
    Inventory shared structs defined outside each component assembly, including nested uses.
-   Supply an explicit codec for the full declared field type, even for public-only structs.
-   Keep automatic structural fields local. Shared enums retain their built-in encoding.
+   Export shared value serializers from their defining assembly or use explicit field codecs.
+   Implement `IEntityReferenceContext` on the operation context to translate handles.
+   Keep automatic structural inference local. Shared enums retain their built-in encoding.
    Audit existing codec IDs across modules. Reuse one implementation and declared type per ID.
    Compare bytes against fixtures and assign a new ID when the representation changes.
    Check fingerprints even when a codec reproduces the old bytes.

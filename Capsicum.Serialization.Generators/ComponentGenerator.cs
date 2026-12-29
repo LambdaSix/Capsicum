@@ -16,20 +16,35 @@ public sealed class ComponentGenerator : IIncrementalGenerator {
     public void Initialize(IncrementalGeneratorInitializationContext context) {
         var types = context.SyntaxProvider.ForAttributeWithMetadataName(Registration,
             static (_, _) => true, static (match, _) => (INamedTypeSymbol)match.TargetSymbol);
-        context.RegisterSourceOutput(types.Collect(), Generate);
+        var values = context.SyntaxProvider.ForAttributeWithMetadataName("Capsicum.Serialization.GenerateValueSerializerAttribute",
+            static (_, _) => true, static (match, _) => (INamedTypeSymbol)match.TargetSymbol);
+        context.RegisterSourceOutput(types.Collect().Combine(values.Collect()).Combine(context.CompilationProvider),
+            static (output, input) => Generate(output, input.Left.Left, input.Left.Right, input.Right));
     }
 
-    private static void Generate(SourceProductionContext output, ImmutableArray<INamedTypeSymbol> types) {
+    private static void Generate(SourceProductionContext output, ImmutableArray<INamedTypeSymbol> types,
+        ImmutableArray<INamedTypeSymbol> values, Compilation compilation) {
+        if (types.IsEmpty && values.IsEmpty) return;
+        var codecs = new CodecIdentities(output);
+        var exports = new ValueExports(compilation, values, codecs);
+        foreach (var value in values.OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)) {
+            try {
+                exports.Generate(value);
+            } catch (ShapeError error) {
+                output.ReportDiagnostic(Diagnostic.Create(Invalid, error.Symbol.Locations.FirstOrDefault(), error.Message));
+            }
+        }
+        if (exports.HasSources)
+            output.AddSource("ValueSerializers.g.cs", exports.Source());
         if (types.IsEmpty) return;
         var registrations = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        var codecs = new CodecIdentities(output);
         var bodies = new StringBuilder();
         var factories = new StringBuilder();
         foreach (var type in types.OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)) {
             try {
                 var (name, unsaved) = RegisterComponent(type, registrations);
                 string id = "Serializer" + registrations.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                bodies.Append(new SerializerEmitter(type, codecs).Emit(id, name, unsaved));
+                bodies.Append(new SerializerEmitter(type, codecs, exports).Emit(id, name, unsaved));
                 factories.AppendLine($"        new {id}(),");
             } catch (ShapeError error) {
                 output.ReportDiagnostic(Diagnostic.Create(Invalid, error.Symbol.Locations.FirstOrDefault(), error.Message));

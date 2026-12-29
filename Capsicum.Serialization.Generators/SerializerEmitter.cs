@@ -10,12 +10,12 @@ using WireCode = (string Schema, string Write, string Read);
 namespace Capsicum.Serialization.Generators;
 
 internal sealed class SerializerEmitter(INamedTypeSymbol component,
-    ComponentGenerator.CodecIdentities codecs) {
+    ComponentGenerator.CodecIdentities codecs, ValueExports exports) {
     private const string Runtime = "global::Capsicum.Serialization.";
     private const string Reader = Runtime + "ComponentReader";
     private const string Writer = Runtime + "ComponentWriter";
     private const string BadIndex = "throw new global::System.ArgumentOutOfRangeException(nameof(index))";
-    private static readonly SymbolDisplayFormat Format = SymbolDisplayFormat.FullyQualifiedFormat
+    internal static readonly SymbolDisplayFormat Format = SymbolDisplayFormat.FullyQualifiedFormat
         .WithMiscellaneousOptions(SymbolDisplayFormat.FullyQualifiedFormat.MiscellaneousOptions |
                                   SymbolDisplayMiscellaneousOptions.IncludeNullableReferenceTypeModifier);
     private readonly HashSet<ITypeSymbol> _path = new(SymbolEqualityComparer.Default);
@@ -27,7 +27,7 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
 
     internal string Emit(string id, string name, bool unsaved) {
         string type = component.ToDisplayString(Format);
-        var fields = Fields(component);
+        var fields = Fields(component, unsaved);
         if (unsaved && fields.Count != 0) throw new ShapeError(component, "Unsaved components cannot have data fields.");
         var metadata = new StringBuilder();
         var write = new StringBuilder();
@@ -59,7 +59,41 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
             """;
     }
 
-    private sealed class Field(string name, int index, string id, string schema) {
+    internal (string Schema, string Body) EmitValue(string name) {
+        string type = component.ToDisplayString(Format);
+        var fields = Fields(component, allowConstructor: true);
+        if (fields.Count == 0) throw Unsupported(component, type);
+        string read = fields.All(f => f.Writable) ? ReadFields(type, fields) : Construct(type, fields);
+        return (Schema(fields), $$"""
+            public readonly struct {{name}} : {{Runtime}}IValueCodec<{{type}}> {
+                public static void Write({{Writer}} w, {{type}} value) {
+                    {{WriteFields(fields)}}
+                }
+                public static {{type}} Read(ref {{Reader}} r) => {{read}};
+            {{_methods}}}
+            """);
+    }
+
+    private string Construct(string type, List<Field> fields) {
+        var constructors = component.InstanceConstructors.Where(c => Accessible(c) && c.Parameters.Length == fields.Count &&
+            c.Parameters.All(p => p.RefKind == RefKind.None && fields.Count(f => f.Matches(p)) == 1) &&
+            fields.All(f => c.Parameters.Count(f.Matches) == 1)).ToArray();
+        if (constructors.Length != 1)
+            throw new ShapeError(component, "Supply one accessible constructor matching all serialized member names and types.");
+        // Named arguments keep evaluation in wire order even when the constructor uses another order.
+        var parameters = constructors[0].Parameters;
+        return $"new {type}(" + string.Join(", ", fields.Select(f =>
+            $"@{parameters.Single(f.Matches).Name}: R{f.Id}(ref r)")) + ")";
+    }
+
+    private static string Schema(List<Field> fields) =>
+        "{" + string.Join(",", fields.Select(f => f.Name + ":" + f.Schema)) + "}";
+
+    private sealed class Field(string name, int index, string id, string schema, ITypeSymbol data, bool writable) {
+        internal readonly bool Writable = writable;
+        internal bool Matches(IParameterSymbol parameter) =>
+            string.Equals(Name, parameter.Name, StringComparison.OrdinalIgnoreCase) &&
+            SymbolEqualityComparer.IncludeNullability.Equals(data, parameter.Type);
         internal readonly string Name = name;
         internal readonly string Index = Number(index);
         internal readonly string Id = id;
@@ -77,32 +111,53 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
          ((symbol.DeclaredAccessibility == Accessibility.Internal || symbol.DeclaredAccessibility == Accessibility.ProtectedOrInternal) &&
           SymbolEqualityComparer.Default.Equals(component.ContainingAssembly, symbol.ContainingAssembly)));
 
-    private List<Field> Fields(INamedTypeSymbol type) {
+    private static bool ImplicitMember(ISymbol member, bool allowConstructor) {
+        if (member.IsStatic || member.IsImplicitlyDeclared || member.DeclaredAccessibility != Accessibility.Public ||
+            member.GetAttributes().Any(a => a.AttributeClass?.ToDisplayString() == "Capsicum.Serialization.NoSerializeAttribute"))
+            return false;
+        return member is IFieldSymbol || member is IPropertySymbol {
+            IsIndexer: false, GetMethod.DeclaredAccessibility: Accessibility.Public
+        } property && (property.SetMethod != null || allowConstructor &&
+            property.ContainingType.GetMembers().OfType<IFieldSymbol>().Any(f =>
+                SymbolEqualityComparer.Default.Equals(f.AssociatedSymbol, property)));
+    }
+
+    private List<Field> Fields(INamedTypeSymbol type, bool unsaved = false, bool allowConstructor = false) {
         if (!_path.Add(type)) throw new ShapeError(type, "Recursive data requires an explicit codec.");
-        var ordered = new SortedDictionary<int, (ISymbol member, AttributeData attribute)>();
+        var ordered = new SortedDictionary<int, (ISymbol member, AttributeData? attribute)>();
         foreach (var member in type.GetMembers()) {
-            foreach (var attr in member.GetAttributes()) {
+            var attributes = member.GetAttributes();
+            foreach (var attr in attributes) {
                 if (attr.AttributeClass?.ToDisplayString() != "Capsicum.Serialization.DataFieldAttribute") continue;
+                if (attributes.Any(a => a.AttributeClass?.ToDisplayString() == "Capsicum.Serialization.NoSerializeAttribute"))
+                    throw new ShapeError(member, "Cannot combine DataField with NoSerialize.");
                 if (attr.ConstructorArguments.Length != 1 || attr.ConstructorArguments[0].Value is not int index ||
                     index < 0 || ordered.ContainsKey(index))
                     throw new ShapeError(member, "Supply a unique nonnegative field index.");
                 ordered.Add(index, (member, attr));
             }
         }
+        if (ordered.Count == 0 && !unsaved) {
+            foreach (var member in type.GetMembers().Where(m => ImplicitMember(m, allowConstructor))
+                .OrderBy(m => m.Name, StringComparer.Ordinal))
+                ordered.Add(ordered.Count, (member, null));
+        }
 
         var result = new List<Field>();
         foreach (var pair in ordered) {
             var (member, attr) = pair.Value;
             if (pair.Key != result.Count) throw new ShapeError(member, "Field positions must start at zero without gaps.");
+            bool writable = member is IFieldSymbol { IsReadOnly: false } ||
+                member is IPropertySymbol property && Accessible(property.SetMethod);
             ITypeSymbol? data = member switch {
-                IFieldSymbol { IsReadOnly: false, IsFixedSizeBuffer: false, CanBeReferencedByName: true } f => f.Type,
-                IPropertySymbol { IsIndexer: false, CanBeReferencedByName: true } p when Accessible(p.GetMethod) && Accessible(p.SetMethod) => p.Type,
+                IFieldSymbol { IsFixedSizeBuffer: false, CanBeReferencedByName: true } f => f.Type,
+                IPropertySymbol { IsIndexer: false, CanBeReferencedByName: true } p when Accessible(p.GetMethod) => p.Type,
                 _ => null
             };
-            if (data == null || member.IsStatic || !Accessible(member))
+            if (data == null || member.IsStatic || !Accessible(member) || !writable && !allowConstructor)
                 throw new ShapeError(member, "Use an accessible writable instance field or property with accessible get and set/init.");
             var (id, schema) = Value(data, member, attr);
-            result.Add(new Field(member.Name, pair.Key, id, schema));
+            result.Add(new Field(member.Name, pair.Key, id, schema, data, writable));
         }
         _path.Remove(type);
         return result;
@@ -159,14 +214,23 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
     private WireCode CustomCodec(ITypeSymbol data, string type, ISymbol member, AttributeData attr) {
         var codec = attr.NamedArguments.FirstOrDefault(a => a.Key == "Codec").Value.Value as INamedTypeSymbol;
         var key = attr.NamedArguments.FirstOrDefault(a => a.Key == "CodecId").Value.Value as string;
-        if (codec == null || !Accessible(codec) || codec.IsFileLocal || codec.IsUnboundGenericType ||
-            codec.IsAbstract || codec.ContainingType != null || string.IsNullOrWhiteSpace(key) ||
-            !codec.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == "Capsicum.Serialization.IValueCodec<T>" &&
-                SymbolEqualityComparer.IncludeNullability.Equals(data, i.TypeArguments[0])))
+        if (codec == null || !Accessible(codec) || !ValidCodec(codec, data) || string.IsNullOrWhiteSpace(key))
             throw new ShapeError(member, $"Specify a top-level accessible IValueCodec<{type}> and a stable CodecId.");
         codecs.Register(key!, codec, data, member);
-        string args = $"<{type}, {codec.ToDisplayString(Format)}>";
-        return ($"codec({Number(key!.Length)}:{key})", $"w.WriteValue{args}(value);", $"r.ReadValue{args}()");
+        return CodecCall(type, codec.ToDisplayString(Format), CodecSchema(key!));
+    }
+
+    internal static bool ValidCodec(INamedTypeSymbol codec, ITypeSymbol data) =>
+        !codec.IsFileLocal && !codec.IsUnboundGenericType && !codec.IsAbstract && !codec.IsRefLikeType &&
+        codec.ContainingType == null && codec.AllInterfaces.Any(i =>
+            i.OriginalDefinition.ToDisplayString() == "Capsicum.Serialization.IValueCodec<T>" &&
+            SymbolEqualityComparer.IncludeNullability.Equals(data, i.TypeArguments[0]));
+
+    internal static string CodecSchema(string key) => $"codec({Number(key.Length)}:{key})";
+
+    private static WireCode CodecCall(string type, string codec, string schema) {
+        string args = $"<{type}, {codec}>";
+        return (schema, $"w.WriteValue{args}(value);", $"r.ReadValue{args}()");
     }
 
     private static WireCode EnumValue(INamedTypeSymbol enumeration, INamedTypeSymbol storage, string type) {
@@ -190,16 +254,17 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
     }
 
     private WireCode StructuralValue(INamedTypeSymbol nested, string type, ISymbol member) {
+        if (exports.Resolve(nested, member) is { } export)
+            return CodecCall(type, export.Codec, export.Schema);
         // Reference assemblies can omit private persisted members. Only infer shapes from source.
         if (!SymbolEqualityComparer.Default.Equals(component.ContainingModule, nested.ContainingModule))
             throw new ShapeError(member, $"Cannot infer the complete schema of external struct {type}. " +
-                "Specify an IValueCodec for the declared field type and a stable CodecId.");
+                "Export an IValueCodec or specify a field codec and a stable CodecId.");
         var fields = Fields(nested);
         if (fields.Count == 0) throw Unsupported(member, type);
-        string schema = "{" + string.Join(",", fields.Select(f => f.Name + ":" + f.Schema)) + "}";
-        return (schema, WriteFields(fields), ReadFields(type, fields));
+        return (Schema(fields), WriteFields(fields), ReadFields(type, fields));
     }
 
     private static ShapeError Unsupported(ISymbol member, string type) =>
-        new(member, $"Unsupported type {type}. Mark structural members with DataField or specify a codec.");
+        new(member, $"Unsupported type {type}. Supply serializable members or specify a codec.");
 }

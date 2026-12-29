@@ -24,9 +24,9 @@ using Capsicum.Serialization.Generated;
 
 [RegisterComponent("velocity")]
 public record struct Velocity : IComponent {
-    [DataField(0)] public int X;
-    [DataField(1)] public int Y;
-    public bool Cached;
+    public int X;
+    public int Y;
+    [NoSerialize] public bool Cached;
 }
 
 [RegisterComponent("selected", Unsaved = true)]
@@ -46,7 +46,7 @@ public static class Module {
 Each assembly with registrations gets an internal `Capsicum.Serialization.Generated.Components`.
 Expose a local registration method like the one above. Pass
 `[.. First.Register(), .. Second.Register(), new ManualSerializer()]` to the registry constructor.
-No assembly scan or process-wide registration occurs. Construct once and reuse.
+No runtime assembly scan or process-wide registration occurs. Construct once and reuse.
 The registry rejects blank or duplicate names and repeated exact types.
 `TryGet` accepts an ordinal name or exact runtime type. `All` and its subset `Saved`
 are immutable and sorted by ordinal name. Consumers can filter either list.
@@ -54,21 +54,20 @@ are immutable and sorted by ordinal name. Consumers can filter either list.
 
 ## Authoring rules
 
-* Use top-level non-generic structs implementing `IComponent`. Give each saved field or
-  property a unique consecutive index starting at zero. Use `[property: DataField(0)]`
-  on a positional record parameter. Members must be accessible to the generated helper,
-  readable and assignable, including via init. Keep accessors free of side effects.
-* Apply the same field attributes to nested non-generic value structs. Recursive shapes
-  require a codec. Unsaved registrations cannot have persisted fields. A saved marker
-  with no fields has a zero-byte payload.
-* Automatic structural serialization requires a type defined in the current compilation.
-  Reference assemblies can omit private persisted members, even when the visible fields
-  have consecutive indices. Use an explicit codec for imported structs, including those
-  with only public fields. This rule applies inside local structs, nullable values and
-  collections. Built-in primitives, strings, enums and supported wrappers remain available.
-  For an imported `Statistics`, use `IValueCodec<Statistics>` on a direct field.
-  For `Statistics?[]`, use `IValueCodec<Statistics?[]>` and handle both framing layers.
-  Separate assemblies can still generate and combine their own component manifests.
+* Register top-level non-generic structs implementing `IComponent`. By default, the generator
+  orders public instance fields and public readable properties with setters or init by ordinal name.
+  Members must be assignable by the generated helper. Keep accessors free of side effects.
+  Use `[NoSerialize]` for transient members or `[property: NoSerialize]` on positional parameters.
+  Static members, indexers, backing fields and computed getter-only properties are excluded.
+* Any `[DataField(index)]` selects an explicit layout for that type. Only numbered members participate.
+  Use consecutive positions starting at zero. Target positional properties with `[property: DataField(0)]`.
+  Do not combine `DataField` and `NoSerialize` on the same member. Adding or renaming implicit
+  members can change patch positions. Check existing unnumbered components for new fields on upgrade.
+* Local nested structs follow the same layout rules. Recursive shapes require a codec.
+  Unsaved components skip implicit fields and reject numbered fields. Empty saved markers have no payload.
+* The generator never infers an imported struct's layout. Reference assemblies can omit private members.
+  Export a codec or specify a codec for the full declared field type. Built-in primitives, strings,
+  enums and supported wrappers retain their built-in representations.
 * For a custom representation implement `IValueCodec<T>` on a concrete accessible top-level type.
   Set both `Codec = typeof(MyCodec)` and `CodecId = "distance-mm-v1"` on the field.
   This selects exactly one codec for the entire declared type, including any null or collection framing.
@@ -84,6 +83,51 @@ are immutable and sorted by ordinal name. Consumers can filter either list.
   Implement Encode, Decode and their field variants. Keep metadata and code in agreement.
   Decode classes into fresh instances of exactly T. Return a copy for patches.
   The registry freezes its indexes. Keep serializer implementations stateless.
+
+## Shared values
+
+In the defining assembly, reference the analyzer and mark the value once.
+
+```csharp
+[GenerateValueSerializer]
+public readonly record struct Position(decimal X, decimal Y);
+```
+
+The generator emits a public `PositionValueCodec` in the value's namespace and an assembly
+attribute containing the type, codec and expanded schema. The assembly needs no components.
+Use a public top-level non-generic struct. For readonly fields, getter-only auto-properties
+or private setters, supply one accessible constructor matching all serialized names
+(case-insensitive) and types. Reads follow wire order regardless of parameter order.
+
+A consuming assembly can declare the following component.
+
+```csharp
+[RegisterComponent("route")]
+public record struct Route(Position Destination, Position?[] Stops, EntityHandle Target) : IComponent;
+```
+
+The generator reads exports from the current assembly and referenced assemblies at compile time.
+It emits typed calls at each value, including inside nullable values, arrays and `ImmutableArray<T>`.
+The enclosing serializer owns wrapper framing. Changes to the exported structural schema flow into
+consumer schemas on rebuild. Rebuild consumers when changing an exported layout.
+
+For a handwritten public codec, export its stable ID with the same assembly attribute.
+
+```csharp
+[assembly: ValueSerializer(typeof(Distance), typeof(DistanceCodec), "mm-i32")]
+```
+
+Use a single export per non-generic value struct. Ambiguous exports cause CAP001 on use.
+An explicit field codec takes precedence over discovery and controls the entire field.
+
+## Entity references
+
+`Capsicum.Serialization` exports `EntityHandleCodec`. Supply an `IEntityReferenceContext` through
+`ComponentWriter.Context` and `ComponentReader.Context`. Its `WriteReference` translates a handle
+and writes the reference. Its `ReadReference` consumes the reference and returns a handle
+for the destination pool. The caller defines the encoding, resolution and invalid-reference behavior.
+The codec throws `InvalidOperationException` without a compatible context. It has no raw slot fallback.
+The schema identifies the contextual codec. Callers must coordinate and version their context encoding separately.
 
 ## Restoration and errors
 
