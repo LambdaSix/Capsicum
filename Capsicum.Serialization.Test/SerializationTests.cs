@@ -121,6 +121,12 @@ public class SerializationTests {
         Assert.That(entity.GetComponent<Label>(), Is.EqualTo(old).And.Not.SameAs(old));
         Read(serializer, entity, [0], 0);
         Assert.That(entity.GetComponent<Label>().Text, Is.Empty);
+        string text = new('é', 64);
+        entity.ReplaceComponent(new Label(text));
+        byte[] longer = Write(serializer, entity);
+        Assert.That(longer[..2], Is.EqualTo(new byte[] { 128, 1 }));
+        Read(serializer, entity, longer);
+        Assert.That(entity.GetComponent<Label>().Text, Is.EqualTo(text));
         foreach (byte[] invalid in new byte[][] { [1,255], [2,65], [128,0], [255,255,255,255,8] })
             Assert.Throws<InvalidDataException>(() => Read(serializer, entity, invalid));
     }
@@ -150,8 +156,10 @@ public class SerializationTests {
         source.Replace(new Data { Items = [] });
         Read(serializer, target, Write(serializer, source, 3), 3);
         Assert.That(target.Read<Data>().Items, Is.Empty);
+        source.Replace(new Data { Mode = (Mode)1 });
+        Assert.Throws<InvalidDataException>(() => Write(serializer, source));
         Assert.Throws<InvalidDataException>(() => Read(serializer, target, [1,0,0,0], 0));
-        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [2], 1));
+        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [2,0], 1));
         Assert.Throws<InvalidDataException>(() => Read(serializer, target, [1,255,255,255,255], 3));
         Assert.Throws<InvalidDataException>(() => Read(serializer, target, [255,255,255,127], 4));
     }
@@ -176,11 +184,17 @@ public class SerializationTests {
     public void ReaderEnforcesConfiguredBudgetsAndFraming() {
         Assert.Throws<InvalidDataException>(() => new ComponentReader(new byte[] { 1,65 }, maxStringBytes: 0).ReadString());
         Assert.Throws<InvalidDataException>(() => new ComponentReader(new byte[1]).RequireEnd());
+        int decoded = 0;
+        byte Element(ref ComponentReader r) {
+            decoded++;
+            return r.ReadByte();
+        }
         Assert.Throws<InvalidDataException>(() => {
             var reader = new ComponentReader(new byte[] { 1,0,0,0,1, 1,0,0,0,2 }, maxElements: 1);
-            reader.ReadArray(static (ref ComponentReader r) => r.ReadByte());
-            reader.ReadArray(static (ref ComponentReader r) => r.ReadByte());
+            reader.ReadArray(Element);
+            reader.ReadArray(Element);
         });
+        Assert.That(decoded, Is.EqualTo(1));
     }
 
     private sealed class Restore(ComponentSerializer serializer, Type[] reads, Type[] writes) : ISystem<Context<Entity>> {
