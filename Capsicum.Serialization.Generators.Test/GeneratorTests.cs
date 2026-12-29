@@ -27,6 +27,14 @@ public class GeneratorTests {
             compilation, out result, out _).GetRunResult();
     }
 
+    private static Diagnostic AssertLocatedError(GeneratorDriverRunResult run) {
+        var diagnostic = run.Diagnostics.Single();
+        Assert.That(diagnostic.Id, Is.EqualTo("CAP001"));
+        Assert.That(diagnostic.Severity, Is.EqualTo(DiagnosticSeverity.Error));
+        Assert.That(diagnostic.Location.IsInSource, Is.True);
+        return diagnostic;
+    }
+
     private static MetadataReference SharedValues(bool referenceAssembly = true) {
         var run = Compile("""
             public struct Statistics {
@@ -63,10 +71,7 @@ public class GeneratorTests {
                 [DataField(0)] public {{type}} Value;
             }
             """, out _, SharedValues(referenceAssembly));
-        var diagnostic = run.Diagnostics.Single();
-        Assert.That(diagnostic.Id, Is.EqualTo("CAP001"));
-        Assert.That(diagnostic.Severity, Is.EqualTo(DiagnosticSeverity.Error));
-        Assert.That(diagnostic.Location.IsInSource, Is.True);
+        var diagnostic = AssertLocatedError(run);
         Assert.That(diagnostic.GetMessage(), Does.Contain(type is "PublicStats" or "HiddenProperty" ? type : "Statistics")
             .And.Contain(type == "Local" ? "Local.Stats" : "Player.Value").And.Contain("IValueCodec"));
     }
@@ -131,10 +136,7 @@ public class GeneratorTests {
         string Conflict(string declarations) {
             var run = Compile(Codecs + declarations, out var compilation);
             Assert.That(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error), Is.Empty);
-            var diagnostic = run.Diagnostics.Single();
-            Assert.That(diagnostic.Id, Is.EqualTo("CAP001"));
-            Assert.That(diagnostic.Severity, Is.EqualTo(DiagnosticSeverity.Error));
-            Assert.That(diagnostic.Location.IsInSource, Is.True);
+            var diagnostic = AssertLocatedError(run);
             Assert.That(diagnostic.AdditionalLocations.Single().IsInSource, Is.True);
             Assert.That(diagnostic.GetMessage(), Does.Contain("distance").And.Contain("A.Length")
                 .And.Contain("Details.Width").And.Contain("Narrow").And.Contain(codec).And.Contain(type));
@@ -199,9 +201,7 @@ public class GeneratorTests {
         if (source.StartsWith("[DataField", StringComparison.Ordinal))
             source = "[RegisterComponent(\"test\")] struct C : IComponent { " + source + " }";
         var run = Compile(source, out _);
-        var diagnostic = run.Diagnostics.Single();
-        Assert.That(diagnostic.Id, Is.EqualTo("CAP001"));
-        Assert.That(diagnostic.Location.IsInSource, Is.True);
+        var diagnostic = AssertLocatedError(run);
         Assert.That(diagnostic.GetMessage(), Does.Contain(expected));
     }
 }

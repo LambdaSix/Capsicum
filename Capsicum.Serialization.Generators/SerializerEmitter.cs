@@ -5,11 +5,12 @@ using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using WireCode = (string Schema, string Write, string Read);
 
 namespace Capsicum.Serialization.Generators;
 
 internal sealed class SerializerEmitter(INamedTypeSymbol component,
-    Action<string, INamedTypeSymbol, ITypeSymbol, ISymbol> checkCodec) {
+    ComponentGenerator.CodecIdentities codecs) {
     private const string Runtime = "global::Capsicum.Serialization.";
     private const string Reader = Runtime + "ComponentReader";
     private const string Writer = Runtime + "ComponentWriter";
@@ -117,20 +118,10 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
         return (id, schema);
     }
 
-    private (string schema, string write, string read) Representation(ITypeSymbol data, string type,
+    private WireCode Representation(ITypeSymbol data, string type,
         ISymbol member, AttributeData? attr) {
-        if (attr != null && attr.NamedArguments.Length != 0) {
-            var codec = attr.NamedArguments.FirstOrDefault(a => a.Key == "Codec").Value.Value as INamedTypeSymbol;
-            var key = attr.NamedArguments.FirstOrDefault(a => a.Key == "CodecId").Value.Value as string;
-            if (codec == null || !Accessible(codec) || codec.IsFileLocal || codec.IsUnboundGenericType ||
-                codec.IsAbstract || codec.ContainingType != null || string.IsNullOrWhiteSpace(key) ||
-                !codec.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == "Capsicum.Serialization.IValueCodec<T>" &&
-                    SymbolEqualityComparer.IncludeNullability.Equals(data, i.TypeArguments[0])))
-                throw new ShapeError(member, $"Specify a top-level accessible IValueCodec<{type}> and a stable CodecId.");
-            checkCodec(key!, codec, data, member);
-            string args = $"<{type}, {codec.ToDisplayString(Format)}>";
-            return ($"codec({Number(key!.Length)}:{key})", $"w.WriteValue{args}(value);", $"r.ReadValue{args}()");
-        }
+        if (attr != null && attr.NamedArguments.Length != 0)
+            return CustomCodec(data, type, member, attr);
 
         ITypeSymbol? inner = data switch {
             INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T } n => n.TypeArguments[0],
@@ -149,35 +140,66 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
             or SpecialType.System_Decimal or SpecialType.System_String)
             return (data.Name, "w.Write(value);", $"r.Read{data.Name}()");
 
-        if (data is INamedTypeSymbol { EnumUnderlyingType: { } storage } enumeration) {
-            string entries = string.Join(",", enumeration.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue)
-                .OrderBy(f => f.Name, StringComparer.Ordinal).Select(f => f.Name + "=" + Convert.ToString(f.ConstantValue, CultureInfo.InvariantCulture)));
-            string error = "throw new global::System.IO.InvalidDataException(\"Undefined enum value.\")";
-            return ($"enum({storage.Name}:{entries})",
-                $"if (!global::System.Enum.IsDefined(value)) {error}; w.Write(({storage.ToDisplayString(Format)})value);",
-                $"({type})r.Read{storage.Name}() is var item && global::System.Enum.IsDefined(item) ? item : {error}");
-        }
+        if (data is INamedTypeSymbol { EnumUnderlyingType: { } storage } enumeration)
+            return EnumValue(enumeration, storage, type);
 
-        bool immutable = data.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>";
-        if (immutable || data is IArrayTypeSymbol { IsSZArray: true }) {
-            ITypeSymbol element = immutable ? ((INamedTypeSymbol)data).TypeArguments[0] : ((IArrayTypeSymbol)data).ElementType;
-            var (id, schema) = Value(element, member);
-            string read = $"r.ReadArray<{element.ToDisplayString(Format)}>(R{id})";
-            if (immutable) read = $"global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray({read})";
-            string guard = immutable ? "if (value.IsDefault) { w.Write(0); return; }" : "global::System.ArgumentNullException.ThrowIfNull(value);";
-            return ($"array({schema})", $"{guard} w.Write(value.Length); foreach (var item in value) W{id}(w, item);", read);
-        }
+        if (data is IArrayTypeSymbol { IsSZArray: true } array)
+            return ArrayValue(array.ElementType, member, immutable: false);
 
-        if (data is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsGenericType: false, IsRefLikeType: false } nested) {
-            // Reference assemblies can omit private persisted members. Only infer shapes from source.
-            if (!SymbolEqualityComparer.Default.Equals(component.ContainingModule, nested.ContainingModule))
-                throw new ShapeError(member, $"Cannot infer the complete schema of external struct {type}. " +
-                    "Specify an IValueCodec for the declared field type and a stable CodecId.");
-            var fields = Fields(nested);
-            if (fields.Count > 0)
-                return ("{" + string.Join(",", fields.Select(f => f.Name + ":" + f.Schema)) + "}",
-                    WriteFields(fields), ReadFields(type, fields));
-        }
-        throw new ShapeError(member, $"Unsupported type {type}. Mark structural members with DataField or specify a codec.");
+        if (data is INamedTypeSymbol named &&
+            named.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>")
+            return ArrayValue(named.TypeArguments[0], member, immutable: true);
+
+        if (data is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsGenericType: false, IsRefLikeType: false } nested)
+            return StructuralValue(nested, type, member);
+
+        throw Unsupported(member, type);
     }
+
+    private WireCode CustomCodec(ITypeSymbol data, string type, ISymbol member, AttributeData attr) {
+        var codec = attr.NamedArguments.FirstOrDefault(a => a.Key == "Codec").Value.Value as INamedTypeSymbol;
+        var key = attr.NamedArguments.FirstOrDefault(a => a.Key == "CodecId").Value.Value as string;
+        if (codec == null || !Accessible(codec) || codec.IsFileLocal || codec.IsUnboundGenericType ||
+            codec.IsAbstract || codec.ContainingType != null || string.IsNullOrWhiteSpace(key) ||
+            !codec.AllInterfaces.Any(i => i.OriginalDefinition.ToDisplayString() == "Capsicum.Serialization.IValueCodec<T>" &&
+                SymbolEqualityComparer.IncludeNullability.Equals(data, i.TypeArguments[0])))
+            throw new ShapeError(member, $"Specify a top-level accessible IValueCodec<{type}> and a stable CodecId.");
+        codecs.Register(key!, codec, data, member);
+        string args = $"<{type}, {codec.ToDisplayString(Format)}>";
+        return ($"codec({Number(key!.Length)}:{key})", $"w.WriteValue{args}(value);", $"r.ReadValue{args}()");
+    }
+
+    private static WireCode EnumValue(INamedTypeSymbol enumeration, INamedTypeSymbol storage, string type) {
+        string entries = string.Join(",", enumeration.GetMembers().OfType<IFieldSymbol>().Where(f => f.HasConstantValue)
+            .OrderBy(f => f.Name, StringComparer.Ordinal)
+            .Select(f => f.Name + "=" + Convert.ToString(f.ConstantValue, CultureInfo.InvariantCulture)));
+        string error = "throw new global::System.IO.InvalidDataException(\"Undefined enum value.\")";
+        return ($"enum({storage.Name}:{entries})",
+            $"if (!global::System.Enum.IsDefined(value)) {error}; w.Write(({storage.ToDisplayString(Format)})value);",
+            $"({type})r.Read{storage.Name}() is var item && global::System.Enum.IsDefined(item) ? item : {error}");
+    }
+
+    private WireCode ArrayValue(ITypeSymbol element, ISymbol member, bool immutable) {
+        var (id, schema) = Value(element, member);
+        string read = $"r.ReadArray<{element.ToDisplayString(Format)}>(R{id})";
+        if (immutable) read = $"global::System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray({read})";
+        string guard = immutable
+            ? "if (value.IsDefault) { w.Write(0); return; }"
+            : "global::System.ArgumentNullException.ThrowIfNull(value);";
+        return ($"array({schema})", $"{guard} w.Write(value.Length); foreach (var item in value) W{id}(w, item);", read);
+    }
+
+    private WireCode StructuralValue(INamedTypeSymbol nested, string type, ISymbol member) {
+        // Reference assemblies can omit private persisted members. Only infer shapes from source.
+        if (!SymbolEqualityComparer.Default.Equals(component.ContainingModule, nested.ContainingModule))
+            throw new ShapeError(member, $"Cannot infer the complete schema of external struct {type}. " +
+                "Specify an IValueCodec for the declared field type and a stable CodecId.");
+        var fields = Fields(nested);
+        if (fields.Count == 0) throw Unsupported(member, type);
+        string schema = "{" + string.Join(",", fields.Select(f => f.Name + ":" + f.Schema)) + "}";
+        return (schema, WriteFields(fields), ReadFields(type, fields));
+    }
+
+    private static ShapeError Unsupported(ISymbol member, string type) =>
+        new(member, $"Unsupported type {type}. Mark structural members with DataField or specify a codec.");
 }

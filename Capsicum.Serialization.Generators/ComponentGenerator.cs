@@ -4,7 +4,6 @@ using System.Collections.Immutable;
 using System.Linq;
 using System.Text;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
 
 namespace Capsicum.Serialization.Generators;
 
@@ -22,44 +21,15 @@ public sealed class ComponentGenerator : IIncrementalGenerator {
 
     private static void Generate(SourceProductionContext output, ImmutableArray<INamedTypeSymbol> types) {
         if (types.IsEmpty) return;
-        var registrations = new SortedDictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
-        var codecs = new Dictionary<string, (INamedTypeSymbol Codec, ITypeSymbol Value, ISymbol Member)>(StringComparer.Ordinal);
-        var checkedMembers = new HashSet<ISymbol>(SymbolEqualityComparer.Default);
-
-        // Component type name order and field index order determine the first use, even for nested fields.
-        void CheckCodec(string id, INamedTypeSymbol codec, ITypeSymbol value, ISymbol member) {
-            if (!checkedMembers.Add(member)) return;
-            if (!codecs.TryGetValue(id, out var first)) {
-                codecs.Add(id, (codec, value, member));
-                return;
-            }
-            if (SymbolEqualityComparer.Default.Equals(first.Codec, codec) &&
-                SymbolEqualityComparer.IncludeNullability.Equals(first.Value, value)) return;
-
-            string message = $"CodecId '{id}' identifies {first.Codec} for {first.Value} on {first.Member}, " +
-                $"but {member} uses {codec} for {value}. Use the same codec and value type or choose a distinct CodecId.";
-            output.ReportDiagnostic(Diagnostic.Create(Invalid, member.Locations[0], first.Member.Locations, null, message));
-        }
-
+        var registrations = new Dictionary<string, INamedTypeSymbol>(StringComparer.Ordinal);
+        var codecs = new CodecIdentities(output);
         var bodies = new StringBuilder();
         var factories = new StringBuilder();
         foreach (var type in types.OrderBy(t => t.ToDisplayString(), StringComparer.Ordinal)) {
             try {
-                var attributes = type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == Registration).ToArray();
-                if (attributes.Length != 1) throw new ShapeError(type, "Register each type only once.");
-                var attribute = attributes[0];
-                if (attribute.ConstructorArguments.Length != 1 || attribute.ConstructorArguments[0].Value is not string name ||
-                    string.IsNullOrWhiteSpace(name)) throw new ShapeError(type, "Supply a nonblank stable component name.");
-                if (registrations.TryGetValue(name, out var previous))
-                    throw new ShapeError(type, $"Name '{name}' already belongs to {previous}.");
-                registrations.Add(name, type);
-                if (type.TypeKind != TypeKind.Struct || type.IsGenericType || type.IsRefLikeType ||
-                    type.ContainingType != null || type.IsFileLocal ||
-                    !type.AllInterfaces.Any(i => i.ToDisplayString() == "Capsicum.Interfaces.IComponent"))
-                    throw new ShapeError(type, "Use a top-level non-generic, non-ref struct implementing Capsicum.Interfaces.IComponent.");
-                bool unsaved = attribute.NamedArguments.Any(a => a.Key == "Unsaved" && a.Value.Value is true);
+                var (name, unsaved) = RegisterComponent(type, registrations);
                 string id = "Serializer" + registrations.Count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                bodies.Append(new SerializerEmitter(type, CheckCodec).Emit(id, name, unsaved));
+                bodies.Append(new SerializerEmitter(type, codecs).Emit(id, name, unsaved));
                 factories.AppendLine($"        new {id}(),");
             } catch (ShapeError error) {
                 output.ReportDiagnostic(Diagnostic.Create(Invalid, error.Symbol.Locations.FirstOrDefault(), error.Message));
@@ -77,6 +47,45 @@ public sealed class ComponentGenerator : IIncrementalGenerator {
             {{bodies}}}
             """;
         output.AddSource("Components.g.cs", source.Replace("\r\n", "\n"));
+    }
+
+    private static (string name, bool unsaved) RegisterComponent(INamedTypeSymbol type,
+        Dictionary<string, INamedTypeSymbol> registrations) {
+        var attributes = type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == Registration).ToArray();
+        if (attributes.Length != 1) throw new ShapeError(type, "Register each type only once.");
+        var attribute = attributes[0];
+        if (attribute.ConstructorArguments.Length != 1 || attribute.ConstructorArguments[0].Value is not string name ||
+            string.IsNullOrWhiteSpace(name)) throw new ShapeError(type, "Supply a nonblank stable component name.");
+        if (registrations.TryGetValue(name, out var previous))
+            throw new ShapeError(type, $"Name '{name}' already belongs to {previous}.");
+        registrations.Add(name, type);
+
+        if (type.TypeKind != TypeKind.Struct || type.IsGenericType || type.IsRefLikeType ||
+            type.ContainingType != null || type.IsFileLocal ||
+            !type.AllInterfaces.Any(i => i.ToDisplayString() == "Capsicum.Interfaces.IComponent"))
+            throw new ShapeError(type, "Use a top-level non-generic, non-ref struct implementing Capsicum.Interfaces.IComponent.");
+        bool unsaved = attribute.NamedArguments.Any(a => a.Key == "Unsaved" && a.Value.Value is true);
+        return (name, unsaved);
+    }
+
+    internal sealed class CodecIdentities(SourceProductionContext output) {
+        private readonly Dictionary<string, (INamedTypeSymbol Codec, ITypeSymbol Value, ISymbol Member)> _firstUses = new(StringComparer.Ordinal);
+        private readonly HashSet<ISymbol> _checkedMembers = new(SymbolEqualityComparer.Default);
+
+        // Component type name order and field index order determine the first use, even for nested fields.
+        internal void Register(string id, INamedTypeSymbol codec, ITypeSymbol value, ISymbol member) {
+            if (!_checkedMembers.Add(member)) return;
+            if (!_firstUses.TryGetValue(id, out var first)) {
+                _firstUses.Add(id, (codec, value, member));
+                return;
+            }
+            if (SymbolEqualityComparer.Default.Equals(first.Codec, codec) &&
+                SymbolEqualityComparer.IncludeNullability.Equals(first.Value, value)) return;
+
+            string message = $"CodecId '{id}' identifies {first.Codec} for {first.Value} on {first.Member}, " +
+                $"but {member} uses {codec} for {value}. Use the same codec and value type or choose a distinct CodecId.";
+            output.ReportDiagnostic(Diagnostic.Create(Invalid, member.Locations[0], first.Member.Locations, null, message));
+        }
     }
 }
 
