@@ -35,6 +35,8 @@ public abstract class ComponentSerializer {
     public string Schema { get; }
 
     public abstract bool Has(Entity entity);
+    /// <summary>Removes a held component through its typed store and leaves absent components alone.</summary>
+    public abstract void Remove(Entity entity);
     public abstract void CreateStore(Pool pool);
     public abstract void Write(Entity entity, ComponentWriter writer);
     public abstract void Read(Entity entity, ref ComponentReader reader);
@@ -54,6 +56,7 @@ public abstract class ComponentSerializer<T>(string name, ImmutableArray<Compone
     public sealed override bool Has(Entity entity) => entity.HasComponent<T>();
 
     private protected abstract T Get(Entity entity);
+    private protected abstract T MissingFieldTarget(Entity entity);
     private protected abstract void Attach(Entity entity, T value, bool replace);
 
     public sealed override void Write(Entity entity, ComponentWriter writer) {
@@ -75,8 +78,10 @@ public abstract class ComponentSerializer<T>(string name, ImmutableArray<Compone
 
     public sealed override void ReadField(Entity entity, int index, ref ComponentReader reader) {
         Check(entity, index);
-        T value = DecodeField(Get(entity), index, ref reader);
-        Attach(entity, value, true);
+        bool replace = Has(entity);
+        T basis = replace ? Get(entity) : MissingFieldTarget(entity);
+        T value = DecodeField(basis, index, ref reader);
+        Attach(entity, value, replace);
     }
 
     protected abstract void Encode(in T value, ComponentWriter writer);

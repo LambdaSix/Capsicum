@@ -94,7 +94,14 @@ public class SerializationTests {
         var serializer = Find("movement");
         var entity = new Entity();
         Assert.Throws<ComponentNotRegisteredException>(() => Write(serializer, entity));
-        Assert.Throws<ComponentNotRegisteredException>(() => Read(serializer, entity, new byte[4], 1));
+        Assert.Throws<ComponentNotRegisteredException>(() => Read(Find("label"), entity, [0], 0));
+        Assert.Throws<InvalidDataException>(() => Read(serializer, entity, [1], 1));
+        Assert.That(serializer.Has(entity), Is.False);
+        Read(serializer, entity, [8,0,0,0], 1);
+        Assert.That(entity.Read<Movement>(), Is.EqualTo(new Movement { Travelled = new(8) }));
+        serializer.Remove(entity);
+        serializer.Remove(entity);
+        Assert.That(serializer.Has(entity), Is.False);
         Assert.Throws<ArgumentOutOfRangeException>(() => Write(serializer, entity, -1));
         Assert.Throws<ArgumentOutOfRangeException>(() => Read(serializer, entity, [], 2));
         entity.Destroy();

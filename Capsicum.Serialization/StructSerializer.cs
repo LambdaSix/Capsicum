@@ -8,6 +8,12 @@ public abstract class StructSerializer<T>(string name, ImmutableArray<ComponentF
     public sealed override void CreateStore(Pool pool) => pool.StructComponents<T>();
     private protected sealed override T Get(Entity entity) => entity.Read<T>();
 
+    private protected sealed override T MissingFieldTarget(Entity entity) => default;
+
+    public sealed override void Remove(Entity entity) {
+        if (Has(entity)) entity.Remove<T>();
+    }
+
     private protected sealed override void Attach(Entity entity, T value, bool replace) {
         if (replace) entity.Replace(value);
         else entity.Add(value);

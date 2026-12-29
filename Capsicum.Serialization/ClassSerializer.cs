@@ -9,6 +9,13 @@ public abstract class ClassSerializer<T>(string name, ImmutableArray<ComponentFi
     public sealed override void CreateStore(Pool pool) => pool.Components<T>();
     private protected sealed override T Get(Entity entity) => entity.GetComponent<T>();
 
+    private protected sealed override T MissingFieldTarget(Entity entity) =>
+        throw new Exceptions.ComponentNotRegisteredException(entity, $"A field patch requires an existing {typeof(T)}.");
+
+    public sealed override void Remove(Entity entity) {
+        if (Has(entity)) entity.RemoveComponent<T>();
+    }
+
     private protected sealed override void Attach(Entity entity, T value, bool replace) {
         if (value?.GetType() != typeof(T)) throw new InvalidDataException($"Expected exactly {typeof(T)}.");
         if (replace) entity.ReplaceComponent(value);
