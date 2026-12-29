@@ -89,6 +89,60 @@ public class GeneratorTests {
         Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
     }
 
+    private const string Codecs = """
+        public struct Narrow : IValueCodec<int>, IValueCodec<long> {
+            public static int Read(ref ComponentReader r) => r.ReadInt32();
+            static long IValueCodec<long>.Read(ref ComponentReader r) => r.ReadInt64();
+            public static void Write(ComponentWriter w, int value) => w.Write(value);
+            public static void Write(ComponentWriter w, long value) => w.Write(value);
+        }
+        public struct Wide : IValueCodec<int> {
+            public static int Read(ref ComponentReader r) => checked((int)r.ReadInt64());
+            public static void Write(ComponentWriter w, int value) => w.Write((long)value);
+        }
+        """;
+
+    private const string First = """
+        [RegisterComponent("a")] public struct A : IComponent {
+            [DataField(0, Codec = typeof(Narrow), CodecId = "distance")] public int Length;
+        }
+        """;
+
+    private const string Second = """
+        [RegisterComponent("b")] public struct B : IComponent {
+            [DataField(0)] public Details[] Items;
+        }
+        public struct Details {
+            [DataField(0, Codec = typeof(Wide), CodecId = "distance")] public int Width;
+        }
+        """;
+
+    [Test]
+    public void CodecIdsAllowIdenticalUsesAndOrdinallyDistinctRepresentations() {
+        var repeated = Generate(Codecs + First + Second.Replace("Wide", "Narrow"));
+        Assert.That(repeated.Schema, Is.EqualTo("1:a{6:Length17:codec(8:distance)}"));
+        Assert.That(Generate(Codecs + First + Second.Replace("distance", "Distance")).Schema, Is.EqualTo(repeated.Schema));
+    }
+
+    [TestCase("Wide", "int")]
+    [TestCase("Narrow", "long")]
+    public void CodecIdentityConflictsAreLocatedAndDeterministic(string codec, string type) {
+        string other = Second.Replace("Wide", codec).Replace("int Width", type + " Width");
+        string Conflict(string declarations) {
+            var run = Compile(Codecs + declarations, out var compilation);
+            Assert.That(compilation.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error), Is.Empty);
+            var diagnostic = run.Diagnostics.Single();
+            Assert.That(diagnostic.Id, Is.EqualTo("CAP001"));
+            Assert.That(diagnostic.Severity, Is.EqualTo(DiagnosticSeverity.Error));
+            Assert.That(diagnostic.Location.IsInSource, Is.True);
+            Assert.That(diagnostic.AdditionalLocations.Single().IsInSource, Is.True);
+            Assert.That(diagnostic.GetMessage(), Does.Contain("distance").And.Contain("A.Length")
+                .And.Contain("Details.Width").And.Contain("Narrow").And.Contain(codec).And.Contain(type));
+            return diagnostic.GetMessage();
+        }
+        Assert.That(Conflict(First + other), Is.EqualTo(Conflict(other + First)));
+    }
+
     private const string Declaration = """
         [RegisterComponent("point")] public struct Point : IComponent {
             [DataField(0)] public int X;
