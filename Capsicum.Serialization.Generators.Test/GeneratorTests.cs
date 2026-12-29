@@ -384,6 +384,70 @@ public class GeneratorTests {
         Assert.That(Generate(Declaration.Replace("long Value", "int Value")).Schema, Is.Not.EqualTo(baseline.Schema));
     }
 
+    [Test]
+    public void ComponentNamesAreInferredOrOverriddenAndKeepRegistrySemantics() {
+        var registry = new ComponentRegistry(Registrations("""
+            namespace Movement {
+                [RegisterComponent] public struct VelocityComponent : IComponent {}
+                [RegisterComponent] public struct Weather : IComponent {}
+                [RegisterComponent] public struct Component : IComponent {}
+                [RegisterComponent] public struct AirComponentComponent : IComponent {}
+                [RegisterComponent("velocity")] public struct MotionComponent : IComponent {}
+                [RegisterComponent(Unsaved = true)] public struct CacheComponent : IComponent {
+                    public object Transient;
+                }
+            }
+            """));
+        Assert.That(registry.All.Select(item => item.Name), Is.EqualTo(
+            new[] { "AirComponent", "Cache", "Component", "Velocity", "Weather", "velocity" }));
+        Assert.That(registry.Saved.Select(item => item.Name), Is.EqualTo(
+            new[] { "AirComponent", "Component", "Velocity", "Weather", "velocity" }));
+        Assert.That(registry.TryGet("Cache", out var cache), Is.True);
+        Assert.That(cache!.Fields, Is.Empty);
+        Assert.That(cache.Schema, Is.EqualTo("5:Cache-"));
+        var pool = new Pool();
+        registry.CreateStores(pool);
+        var entity = pool.CreateEntity();
+        using var writer = new ComponentWriter(new MemoryStream());
+        Assert.Throws<NotSupportedException>(() => cache.Write(entity, writer));
+        Assert.Throws<NotSupportedException>(() => {
+            var reader = new ComponentReader([]);
+            cache.Read(entity, ref reader);
+        });
+
+        var other = Registrations("""
+            [RegisterComponent("Velocity")] public struct Other : IComponent {}
+            """);
+        Assert.That(Assert.Throws<ArgumentException>(() => new ComponentRegistry([.. registry.All, .. other]))!
+            .Message, Does.Contain("Velocity").And.Contain("Other"));
+
+        static ComponentSerializer[] Registrations(string body) {
+            var run = Compile(body + """
+
+                public static class Module {
+                    public static ComponentSerializer[] Create() => Capsicum.Serialization.Generated.Components.Create();
+                }
+                """, out var compilation);
+            Assert.That(run.Diagnostics, Is.Empty);
+            using var stream = new MemoryStream();
+            var emitted = compilation.Emit(stream);
+            Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
+            var module = Assembly.Load(stream.ToArray()).GetType("Module")!;
+            return module.GetMethod("Create")!.CreateDelegate<Func<ComponentSerializer[]>>()();
+        }
+    }
+
+    [Test]
+    public void InferredNameChangesSchemaWhenTheComponentIsRenamed() {
+        const string registration = "[RegisterComponent] public struct WindComponent : IComponent {}";
+        Assert.That(Generate(registration).Schema, Is.EqualTo("4:Wind{}"));
+        Assert.That(Generate(registration.Replace("WindComponent", "BreezeComponent")).Schema, Is.EqualTo("6:Breeze{}"));
+    }
+
+    [TestCase("[RegisterComponent(\"\")] struct C : IComponent {}", "nonblank")]
+    [TestCase("[RegisterComponent(null)] struct C : IComponent {}", "nonblank")]
+    [TestCase("[RegisterComponent] struct CComponent : IComponent {} [RegisterComponent(\"C\")] struct D : IComponent {}", "already belongs")]
+    [TestCase("[RegisterComponent(Unsaved = true)] struct C : IComponent { [DataField] public int X; }", "Unsaved")]
     [TestCase("[RegisterComponent(\"a\")] class C : IComponent {}", "struct")]
     [TestCase("[RegisterComponent(\"a\")] struct C {}", "IComponent")]
     [TestCase("[RegisterComponent(\" \")] struct C : IComponent {}", "nonblank")]

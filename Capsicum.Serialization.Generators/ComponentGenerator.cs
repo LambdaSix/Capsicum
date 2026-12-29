@@ -69,8 +69,17 @@ public sealed class ComponentGenerator : IIncrementalGenerator {
         var attributes = type.GetAttributes().Where(a => a.AttributeClass?.ToDisplayString() == Registration).ToArray();
         if (attributes.Length != 1) throw new ShapeError(type, "Register each type only once.");
         var attribute = attributes[0];
-        if (attribute.ConstructorArguments.Length != 1 || attribute.ConstructorArguments[0].Value is not string name ||
-            string.IsNullOrWhiteSpace(name)) throw new ShapeError(type, "Supply a nonblank stable component name.");
+        const string suffix = "Component";
+        string name;
+        if (attribute.ConstructorArguments.IsEmpty) {
+            name = type.Name;
+            if (name.Length > suffix.Length && name.EndsWith(suffix, StringComparison.Ordinal))
+                name = name.Substring(0, name.Length - suffix.Length);
+        } else if (attribute.ConstructorArguments[0].Value is string supplied && !string.IsNullOrWhiteSpace(supplied)) {
+            name = supplied;
+        } else {
+            throw new ShapeError(type, "Supply a nonblank stable component name.");
+        }
         if (registrations.TryGetValue(name, out var previous))
             throw new ShapeError(type, $"Name '{name}' already belongs to {previous}.");
         registrations.Add(name, type);

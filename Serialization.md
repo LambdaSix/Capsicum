@@ -52,6 +52,13 @@ The registry rejects blank or duplicate names and repeated exact types.
 are immutable and sorted by ordinal name. Consumers can filter either list.
 `CreateStores` includes unsaved components. It creates stores but does not reserve all future slots.
 
+Use `[RegisterComponent]` to infer a name. The generator uses the unqualified CLR name and
+removes one trailing `Component` when the result is nonempty. It preserves case.
+For example, `VelocityComponent` becomes `Velocity`. `Weather` and `Component` keep their names.
+Use `[RegisterComponent(Unsaved = true)]` to infer a name for an unsaved component.
+An explicit name takes precedence and must be nonblank. Use one when a CLR rename would
+otherwise change the wire name and schema used by existing saves or peers.
+
 ## Authoring rules
 
 * Register top-level non-generic structs implementing `IComponent`. By default, the generator
