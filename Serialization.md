@@ -122,6 +122,36 @@ For a handwritten public codec, export its stable ID with the same assembly attr
 Use a single export per non-generic value struct. Ambiguous exports cause CAP001 on use.
 An explicit field codec takes precedence over discovery and controls the entire field.
 
+### Open generic value exports
+
+A handwritten codec can export one wire representation for all type arguments.
+
+```csharp
+[assembly: ValueSerializer(typeof(Reference<>), typeof(ReferenceCodec<>), "key-i32")]
+
+public readonly record struct Reference<T>(int Key);
+
+public readonly struct ReferenceCodec<T> : IValueCodec<Reference<T>> {
+    public static Reference<T> Read(ref ComponentReader reader) => new(reader.ReadInt32());
+    public static void Write(ComponentWriter writer, Reference<T> value) => writer.Write(value.Key);
+}
+```
+
+A consumer uses `Reference<PanelTag>` directly or inside supported wrappers.
+The generator closes the codec with the same argument and emits a typed call.
+An explicit field codec still wins. Give it a separate ID when it coexists with the open export.
+Overlapping closed and open exports or duplicate open exports produce CAP001 on use.
+The compiler can coalesce identical declarations when it emits assembly metadata.
+
+Use a public top-level struct and a public top-level handwritten codec with one unconstrained
+parameter. For example, adding `where T : class` to `ReferenceCodec<T>` produces CAP001 on use,
+even for `Reference<string>`. Use a closed field codec for constrained or differently shaped mappings.
+
+All closed forms share the exported wire ID. Changing only the type argument leaves the schema
+unchanged. Use this export for codecs whose arguments share wire semantics. Change the ID when
+those semantics change. Use closed field codecs with distinct IDs when the argument affects
+encoding or must affect schema compatibility.
+
 ## Entity references
 
 `Capsicum.Serialization` exports `EntityHandleCodec`. Supply an `IEntityReferenceContext` through
