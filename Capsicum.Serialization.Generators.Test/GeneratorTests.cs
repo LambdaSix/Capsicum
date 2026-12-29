@@ -1,0 +1,91 @@
+using System.Reflection;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using NUnit.Framework;
+
+namespace Capsicum.Serialization.Generators.Test;
+
+[TestFixture]
+public class GeneratorTests {
+    private static readonly MetadataReference[] References =
+        ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!).Split(Path.PathSeparator)
+            .Append(typeof(Entity).Assembly.Location).Append(typeof(ComponentRegistry).Assembly.Location)
+            .Distinct().Select(path => MetadataReference.CreateFromFile(path)).ToArray();
+
+    private const string Header = """
+        #nullable enable
+        using Capsicum.Interfaces;
+        using Capsicum.Serialization;
+
+        """;
+
+    private static GeneratorDriverRunResult Compile(string body, out Compilation result) {
+        var compilation = CSharpCompilation.Create("Consumer" + Guid.NewGuid().ToString("N"),
+            [CSharpSyntaxTree.ParseText(Header + body)], References,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        return CSharpGeneratorDriver.Create(new ComponentGenerator()).RunGeneratorsAndUpdateCompilation(
+            compilation, out result, out _).GetRunResult();
+    }
+
+    private const string Declaration = """
+        [RegisterComponent("point")] public struct Point : IComponent {
+            [DataField(0)] public int X;
+            [DataField(1)] public Inner Y;
+            public int Transient;
+        }
+        public struct Inner { [DataField(0)] public long Value; }
+        """;
+
+    private static (string Source, string Schema) Generate(string body) {
+        var run = Compile(body + """
+
+            public static class Module {
+                public static string Schema() => Capsicum.Serialization.Generated.Components.Create()[0].Schema;
+            }
+            """, out var result);
+        Assert.That(run.Diagnostics, Is.Empty);
+        using var stream = new MemoryStream();
+        var emitted = result.Emit(stream);
+        Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
+        var module = Assembly.Load(stream.ToArray()).GetType("Module")!;
+        return (run.GeneratedTrees.Single().ToString(), (string)module.GetMethod("Schema")!.Invoke(null, null)!);
+    }
+
+    [Test]
+    public void AssemblyIdentityAndIncidentalDiscoveryOrderDoNotAffectOutput() {
+        const string other = "[RegisterComponent(\"tag\")] public struct Tag : IComponent {}\n";
+        var baseline = Generate(other + Declaration);
+        Assert.That(Generate(other + Declaration), Is.EqualTo(baseline));
+        Assert.That(Generate(Declaration.Replace("int Transient", "bool Ignored") + other), Is.EqualTo(baseline));
+        Assert.That(Generate(Declaration.Replace("Point", "Renamed")).Schema, Is.EqualTo(baseline.Schema));
+        Assert.That(Generate(Declaration.Replace("int X", "int @class")).Schema, Is.Not.EqualTo(baseline.Schema));
+        Assert.That(Generate(Declaration.Replace("int X", "long X")).Schema, Is.Not.EqualTo(baseline.Schema));
+        Assert.That(Generate(Declaration.Replace("long Value", "int Value")).Schema, Is.Not.EqualTo(baseline.Schema));
+        Assert.That(Generate(Declaration.Replace("(0)] public int X", "(1)] public int X")
+            .Replace("(1)] public Inner", "(0)] public Inner")).Schema, Is.Not.EqualTo(baseline.Schema));
+    }
+
+    [TestCase("[RegisterComponent(\"a\")] class C : IComponent {}", "struct")]
+    [TestCase("[RegisterComponent(\"a\")] struct C {}", "IComponent")]
+    [TestCase("[RegisterComponent(\" \")] struct C : IComponent {}", "nonblank")]
+    [TestCase("[RegisterComponent(\"a\")] struct C : IComponent {} [RegisterComponent(\"a\")] struct D : IComponent {}", "already belongs")]
+    [TestCase("[RegisterComponent(\"a\", Unsaved = true)] struct C : IComponent { [DataField(0)] public int X; }", "Unsaved")]
+    [TestCase("[DataField(0)] public object X;", "Unsupported")]
+    [TestCase("[DataField(0)] public readonly int X;", "writable")]
+    [TestCase("[DataField(0)] private int X;", "accessible")]
+    [TestCase("[DataField(0)] public int X { get; private set; }", "accessible")]
+    [TestCase("[DataField(0)] public C[] Children;", "Recursive")]
+    [TestCase("[DataField(0)] public int A, B;", "unique")]
+    [TestCase("[DataField(1)] public int X;", "gaps")]
+    [TestCase("[DataField(0, Codec = typeof(int), CodecId = \"wrong\")] public int X;", "IValueCodec")]
+    [TestCase("[DataField(0, CodecId = \"missing\")] public int X;", "IValueCodec")]
+    public void InvalidDeclarationsGiveLocatedDiagnostics(string source, string expected) {
+        if (source.StartsWith("[DataField", StringComparison.Ordinal))
+            source = "[RegisterComponent(\"test\")] struct C : IComponent { " + source + " }";
+        var run = Compile(source, out _);
+        var diagnostic = run.Diagnostics.Single();
+        Assert.That(diagnostic.Id, Is.EqualTo("CAP001"));
+        Assert.That(diagnostic.Location.IsInSource, Is.True);
+        Assert.That(diagnostic.GetMessage(), Does.Contain(expected));
+    }
+}
