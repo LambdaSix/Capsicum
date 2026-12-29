@@ -1,0 +1,81 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Immutable;
+using System.Linq;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+
+namespace Capsicum.Serialization.Generators;
+
+// A generator cannot see its own output in the current compilation. Resolve local exports
+// on demand, so dependencies use exactly the same schema and calls as downstream assemblies.
+internal sealed class ValueExports {
+    private readonly ComponentGenerator.CodecIdentities _codecs;
+    private readonly HashSet<INamedTypeSymbol> _local;
+    private readonly HashSet<INamedTypeSymbol> _active = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<INamedTypeSymbol, AttributeData?> _exports = new(SymbolEqualityComparer.Default);
+    private readonly Dictionary<INamedTypeSymbol, (string Codec, string Schema)> _generated = new(SymbolEqualityComparer.Default);
+    private readonly List<(string Attribute, string Body)> _sources = new();
+    internal bool HasSources => _sources.Count != 0;
+
+    internal ValueExports(Compilation compilation, ImmutableArray<INamedTypeSymbol> local, ComponentGenerator.CodecIdentities codecs) {
+        _codecs = codecs;
+        _local = new(local, SymbolEqualityComparer.Default);
+        var attribute = compilation.GetTypeByMetadataName("Capsicum.Serialization.ValueSerializerAttribute");
+        if (attribute == null) return;
+        foreach (var assembly in compilation.SourceModule.ReferencedAssemblySymbols.Prepend(compilation.Assembly)) {
+            foreach (var export in assembly.GetAttributes()) {
+                if (!SymbolEqualityComparer.Default.Equals(export.AttributeClass, attribute) ||
+                    export.ConstructorArguments.Length != 3 ||
+                    export.ConstructorArguments[0].Value is not INamedTypeSymbol value) continue;
+                _exports[value] = _exports.ContainsKey(value) ? null : export;
+            }
+        }
+    }
+
+    internal (string Codec, string Schema)? Resolve(INamedTypeSymbol value, ISymbol member) {
+        if (_local.Contains(value)) return Generate(value);
+        if (!_exports.TryGetValue(value, out var export)) return null;
+        if (export == null) throw Conflict(value, member);
+        var args = export.ConstructorArguments;
+        if (args[1].Value is not INamedTypeSymbol codec || codec.DeclaredAccessibility != Accessibility.Public ||
+            !SerializerEmitter.ValidCodec(codec, value) ||
+            args[2].Value is not string representation || string.IsNullOrWhiteSpace(representation))
+            throw new ShapeError(member, $"Export a public IValueCodec<{value}> with a nonblank representation.");
+        bool structural = export.NamedArguments.Any(a => a.Key == "Structural" && a.Value.Value is true);
+        if (!structural) _codecs.Register(representation, codec, value, member);
+        return (codec.ToDisplayString(SerializerEmitter.Format),
+            structural ? representation : SerializerEmitter.CodecSchema(representation));
+    }
+
+    private static ShapeError Conflict(INamedTypeSymbol value, ISymbol member) =>
+        new(member, $"Multiple value serializer exports for {value}. Specify a field codec or remove the duplicate.");
+
+    internal (string Codec, string Schema) Generate(INamedTypeSymbol value) {
+        if (_generated.TryGetValue(value, out var result)) return result;
+        if (_exports.ContainsKey(value)) throw Conflict(value, value);
+        if (value.DeclaredAccessibility != Accessibility.Public || value.IsGenericType || value.IsRefLikeType ||
+            value.ContainingType != null || value.IsFileLocal)
+            throw new ShapeError(value, "Export a public top-level non-generic, non-ref struct.");
+        if (value.ContainingNamespace.GetTypeMembers(value.Name + "ValueCodec", 0).Length != 0)
+            throw new ShapeError(value, $"Generated name {value.Name}ValueCodec is already in use.");
+        if (!_active.Add(value)) throw new ShapeError(value, "Recursive data requires an explicit codec.");
+        try {
+            string ns = value.ContainingNamespace.IsGlobalNamespace ? "" : value.ContainingNamespace.ToDisplayString();
+            string name = value.Name + "ValueCodec";
+            string codec = "global::" + (ns.Length == 0 ? "" : ns + ".") + name;
+            var (schema, body) = new SerializerEmitter(value, _codecs, this).EmitValue(name);
+            string type = value.ToDisplayString(SerializerEmitter.Format);
+            string literal = SymbolDisplay.FormatLiteral(schema, true);
+            _sources.Add(($"[assembly: global::Capsicum.Serialization.ValueSerializerAttribute(typeof({type}), typeof({codec}), {literal}, Structural = true)]",
+                ns.Length == 0 ? body : $"namespace {ns} {{\n{body}\n}}"));
+            return _generated[value] = (codec, schema);
+        } finally {
+            _active.Remove(value);
+        }
+    }
+
+    internal string Source() => ("// <auto-generated/>\n#nullable enable\n" +
+        string.Join("\n", _sources.Select(s => s.Attribute)) + "\n" +
+        string.Join("\n", _sources.Select(s => s.Body)) + "\n").Replace("\r\n", "\n");
+}
