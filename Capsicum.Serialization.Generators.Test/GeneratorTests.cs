@@ -38,14 +38,14 @@ public class GeneratorTests {
     private static MetadataReference SharedValues(bool referenceAssembly = true) {
         var run = Compile("""
             public struct Statistics {
-                [DataField(0)] public int Health;
-                [DataField(1)] private int Armour;
+                public int Health;
+                [DataField] private int Armour;
             }
             public struct HiddenProperty {
-                [DataField(0)] public int Health;
-                [DataField(1)] private int Armour { get; set; }
+                public int Health;
+                [DataField] private int Armour { get; set; }
             }
-            public struct PublicStats { [DataField(0)] public int Health; }
+            public struct PublicStats { public int Health; }
             public enum Rank : byte { First, Second }
             """, out var dependency);
         Assert.That(run.Diagnostics, Is.Empty);
@@ -66,9 +66,9 @@ public class GeneratorTests {
     [TestCase("System.Collections.Immutable.ImmutableArray<Statistics>")]
     public void ExternalStructuresRequireCodecs(string type, bool referenceAssembly = true) {
         var run = Compile($$"""
-            public struct Local { [DataField(0)] public Statistics Stats; }
+            public struct Local { public Statistics Stats; }
             [RegisterComponent("player")] public struct Player : IComponent {
-                [DataField(0)] public {{type}} Value;
+                public {{type}} Value;
             }
             """, out _, SharedValues(referenceAssembly));
         var diagnostic = AssertLocatedError(run);
@@ -84,9 +84,9 @@ public class GeneratorTests {
                 public static void Write(ComponentWriter w, PublicStats value) => w.Write(value.Health);
             }
             [RegisterComponent("player")] public struct Player : IComponent {
-                [DataField(0, Codec = typeof(StatsCodec), CodecId = "stats")] public PublicStats Value;
-                [DataField(1)] public System.Collections.Immutable.ImmutableArray<Rank?[]> Ranks;
-                [DataField(2)] public string?[] Names;
+                [DataField(Codec = typeof(StatsCodec), CodecId = "stats")] public PublicStats Value;
+                public System.Collections.Immutable.ImmutableArray<Rank?[]> Ranks;
+                public string?[] Names;
             }
             """, out var result, SharedValues());
         Assert.That(run.Diagnostics, Is.Empty);
@@ -109,16 +109,16 @@ public class GeneratorTests {
 
     private const string First = """
         [RegisterComponent("a")] public struct A : IComponent {
-            [DataField(0, Codec = typeof(Narrow), CodecId = "distance")] public int Length;
+            [DataField(Codec = typeof(Narrow), CodecId = "distance")] public int Length;
         }
         """;
 
     private const string Second = """
         [RegisterComponent("b")] public struct B : IComponent {
-            [DataField(0)] public Details[] Items;
+            public Details[] Items;
         }
         public struct Details {
-            [DataField(0, Codec = typeof(Wide), CodecId = "distance")] public int Width;
+            [DataField(Codec = typeof(Wide), CodecId = "distance")] public int Width;
         }
         """;
 
@@ -147,11 +147,11 @@ public class GeneratorTests {
 
     private const string Declaration = """
         [RegisterComponent("point")] public struct Point : IComponent {
-            [DataField(0)] public int X;
-            [DataField(1)] public Inner Y;
-            public int Transient;
+            public int X;
+            public Inner Y;
+            [NoSerialize] public int Transient;
         }
-        public struct Inner { [DataField(0)] public long Value; }
+        public struct Inner { public long Value; }
         """;
 
     private static (string Source, string Schema) Generate(string body) {
@@ -170,6 +170,16 @@ public class GeneratorTests {
     }
 
     [Test]
+    public void MemberOrderIsOrdinalRegardlessOfDeclarationOrderOrCodecOverrides() {
+        const string plain = "public int alpha;";
+        const string custom = """[DataField(Codec = typeof(Narrow), CodecId = "distance")] public int Zulu;""";
+        const string header = Codecs + """[RegisterComponent("mixed")] public struct Mixed : IComponent { """;
+        var first = Generate(header + plain + custom + "}");
+        Assert.That(first, Is.EqualTo(Generate(header + custom + plain + "}")));
+        Assert.That(first.Schema, Is.EqualTo("5:mixed{4:Zulu17:codec(8:distance)5:alpha5:Int32}"));
+    }
+
+    [Test]
     public void AssemblyIdentityAndIncidentalDiscoveryOrderDoNotAffectOutput() {
         const string other = "[RegisterComponent(\"tag\")] public struct Tag : IComponent {}\n";
         var baseline = Generate(other + Declaration);
@@ -179,26 +189,22 @@ public class GeneratorTests {
         Assert.That(Generate(Declaration.Replace("int X", "int @class")).Schema, Is.Not.EqualTo(baseline.Schema));
         Assert.That(Generate(Declaration.Replace("int X", "long X")).Schema, Is.Not.EqualTo(baseline.Schema));
         Assert.That(Generate(Declaration.Replace("long Value", "int Value")).Schema, Is.Not.EqualTo(baseline.Schema));
-        Assert.That(Generate(Declaration.Replace("(0)] public int X", "(1)] public int X")
-            .Replace("(1)] public Inner", "(0)] public Inner")).Schema, Is.Not.EqualTo(baseline.Schema));
     }
 
     [TestCase("[RegisterComponent(\"a\")] class C : IComponent {}", "struct")]
     [TestCase("[RegisterComponent(\"a\")] struct C {}", "IComponent")]
     [TestCase("[RegisterComponent(\" \")] struct C : IComponent {}", "nonblank")]
     [TestCase("[RegisterComponent(\"a\")] struct C : IComponent {} [RegisterComponent(\"a\")] struct D : IComponent {}", "already belongs")]
-    [TestCase("[RegisterComponent(\"a\", Unsaved = true)] struct C : IComponent { [DataField(0)] public int X; }", "Unsaved")]
-    [TestCase("[DataField(0)] public object X;", "Unsupported")]
-    [TestCase("[DataField(0)] public readonly int X;", "writable")]
-    [TestCase("[DataField(0)] private int X;", "accessible")]
-    [TestCase("[DataField(0)] public int X { get; private set; }", "accessible")]
-    [TestCase("[DataField(0)] public C[] Children;", "Recursive")]
-    [TestCase("[DataField(0)] public int A, B;", "unique")]
-    [TestCase("[DataField(1)] public int X;", "gaps")]
-    [TestCase("[DataField(0, Codec = typeof(int), CodecId = \"wrong\")] public int X;", "IValueCodec")]
-    [TestCase("[DataField(0, CodecId = \"missing\")] public int X;", "IValueCodec")]
+    [TestCase("[RegisterComponent(\"a\", Unsaved = true)] struct C : IComponent { [DataField] public int X; }", "Unsaved")]
+    [TestCase("public object X;", "Unsupported")]
+    [TestCase("public readonly int X;", "writable")]
+    [TestCase("[DataField] private int X;", "accessible")]
+    [TestCase("public int X { get; private set; }", "accessible")]
+    [TestCase("public C[] Children;", "Recursive")]
+    [TestCase("[DataField(Codec = typeof(int), CodecId = \"wrong\")] public int X;", "IValueCodec")]
+    [TestCase("[DataField(CodecId = \"missing\")] public int X;", "IValueCodec")]
     public void InvalidDeclarationsGiveLocatedDiagnostics(string source, string expected) {
-        if (source.StartsWith("[DataField", StringComparison.Ordinal))
+        if (!source.StartsWith("[RegisterComponent", StringComparison.Ordinal))
             source = "[RegisterComponent(\"test\")] struct C : IComponent { " + source + " }";
         var run = Compile(source, out _);
         var diagnostic = AssertLocatedError(run);
@@ -235,8 +241,8 @@ public class GeneratorTests {
     [TestCase("[GenerateValueSerializer] internal struct V { public int X; }", "public")]
     [TestCase("[GenerateValueSerializer] public struct V { public readonly int X; }", "constructor")]
     [TestCase("[GenerateValueSerializer] public record struct V(V[] Values);", "Recursive")]
-    [TestCase("[GenerateValueSerializer] public struct V { [DataField(0)] private int X; }", "accessible")]
-    [TestCase("[GenerateValueSerializer] public struct V { [DataField(0), NoSerialize] public int X; }", "NoSerialize")]
+    [TestCase("[GenerateValueSerializer] public struct V { [DataField] private int X; }", "accessible")]
+    [TestCase("[GenerateValueSerializer] public struct V { [DataField, NoSerialize] public int X; }", "NoSerialize")]
     [TestCase("[RegisterComponent(\"c\")] public record struct C(System.Guid Value) : IComponent;", "external")]
     public void InvalidValueDeclarationsAreLocated(string source, string message) {
         Assert.That(AssertLocatedError(Compile(source, out _)).GetMessage(), Does.Contain(message));
@@ -267,11 +273,11 @@ public class GeneratorTests {
                 public static void Write(ComponentWriter w, Capsicum.EntityHandle value) {}
             }
             [RegisterComponent("c")] public struct C : IComponent {
-                [DataField(0)] public Capsicum.EntityHandle Target;
+                [DataField] public Capsicum.EntityHandle Target;
             }
             """;
         Assert.That(AssertLocatedError(Compile(exports, out _)).GetMessage(), Does.Contain("Multiple"));
-        var selected = Generate(exports.Replace("DataField(0)", "DataField(0, Codec = typeof(Custom), CodecId = \"custom\")"));
+        var selected = Generate(exports.Replace("DataField", "DataField(Codec = typeof(Custom), CodecId = \"custom\")"));
         Assert.That(selected.Schema, Does.Contain("codec(6:custom)"));
     }
 }

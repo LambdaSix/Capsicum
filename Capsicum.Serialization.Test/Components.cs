@@ -7,28 +7,28 @@ namespace Capsicum.Serialization.Test;
 internal struct Cache : IComponent;
 
 internal enum Mode { Off, On = 3 }
-internal readonly record struct Pair([property: DataField(0)] int X, [property: DataField(1)] bool Y);
+internal readonly record struct Pair(int X, bool Y);
 
 [RegisterComponent("data")]
 internal record struct Data : IComponent {
-    [DataField(0)] public Mode Mode;
-    [DataField(1)] public string? Name;
-    [DataField(2)] public Pair? Pair;
-    [DataField(3)] public int?[]? Items;
-    [DataField(4)] public ImmutableArray<string> Labels;
+    public Mode Mode;
+    public string? Name;
+    public Pair? Pair;
+    public int?[]? Items;
+    public ImmutableArray<string> Labels;
 }
 
 [RegisterComponent("numbers")]
 internal record struct Numbers : IComponent {
-    [DataField(0)] public sbyte A;
-    [DataField(1)] public byte B;
-    [DataField(2)] public short C;
-    [DataField(3)] public ushort D;
-    [DataField(4)] public int E;
-    [DataField(5)] public uint F;
-    [DataField(6)] public long G;
-    [DataField(7)] public ulong H;
-    [DataField(8)] public float I;
-    [DataField(9)] public double J;
-    [DataField(10)] public decimal K;
+    public sbyte A;
+    public byte B;
+    public short C;
+    public ushort D;
+    public int E;
+    public uint F;
+    public long G;
+    public ulong H;
+    public float I;
+    public double J;
+    public decimal K;
 }
