@@ -189,7 +189,7 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
             named.OriginalDefinition.ToDisplayString() == "System.Collections.Immutable.ImmutableArray<T>")
             return ArrayValue(named.TypeArguments[0], member, immutable: true);
 
-        if (data is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsGenericType: false, IsRefLikeType: false } nested)
+        if (data is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsRefLikeType: false } nested)
             return StructuralValue(nested, type, member);
 
         throw Unsupported(member, type);
@@ -204,11 +204,12 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
         return CodecCall(type, codec.ToDisplayString(Format), CodecSchema(key!));
     }
 
-    internal static bool ValidCodec(INamedTypeSymbol codec, ITypeSymbol data) =>
+    internal static bool ValidCodec(INamedTypeSymbol codec, ITypeSymbol data,
+        SymbolEqualityComparer? comparer = null) =>
         !codec.IsFileLocal && !codec.IsUnboundGenericType && !codec.IsAbstract && !codec.IsRefLikeType &&
         codec.ContainingType == null && codec.AllInterfaces.Any(i =>
             i.OriginalDefinition.ToDisplayString() == "Capsicum.Serialization.IValueCodec<T>" &&
-            SymbolEqualityComparer.IncludeNullability.Equals(data, i.TypeArguments[0]));
+            (comparer ?? SymbolEqualityComparer.IncludeNullability).Equals(data, i.TypeArguments[0]));
 
     internal static string CodecSchema(string key) => $"codec({Number(key.Length)}:{key})";
 
@@ -244,6 +245,7 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
         if (!SymbolEqualityComparer.Default.Equals(component.ContainingModule, nested.ContainingModule))
             throw new ShapeError(member, $"Cannot infer the complete schema of external struct {type}. " +
                 "Export an IValueCodec or specify a field codec and a stable CodecId.");
+        if (nested.IsGenericType) throw Unsupported(member, type);
         var fields = Fields(nested);
         if (fields.Count == 0) throw Unsupported(member, type);
         return (Schema(fields), WriteFields(fields), ReadFields(type, fields));

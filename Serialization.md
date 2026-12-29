@@ -52,6 +52,13 @@ The registry rejects blank or duplicate names and repeated exact types.
 are immutable and sorted by ordinal name. Consumers can filter either list.
 `CreateStores` includes unsaved components. It creates stores but does not reserve all future slots.
 
+Use `[RegisterComponent]` to infer a name. The generator uses the unqualified CLR name and
+removes one trailing `Component` when the result is nonempty. It preserves case.
+For example, `VelocityComponent` becomes `Velocity`. `Weather` and `Component` keep their names.
+Use `[RegisterComponent(Unsaved = true)]` to infer a name for an unsaved component.
+An explicit name takes precedence and must be nonblank. Use one when a CLR rename would
+otherwise change the wire name and schema used by existing saves or peers.
+
 ## Authoring rules
 
 * Register top-level non-generic structs implementing `IComponent`. By default, the generator
@@ -121,6 +128,38 @@ For a handwritten public codec, export its stable ID with the same assembly attr
 
 Use a single export per non-generic value struct. Ambiguous exports cause CAP001 on use.
 An explicit field codec takes precedence over discovery and controls the entire field.
+
+### Open generic value exports
+
+A handwritten codec can export one wire representation for all type arguments.
+
+```csharp
+[assembly: ValueSerializer(typeof(Reference<>), typeof(ReferenceCodec<>), "key-i32")]
+
+public readonly record struct Reference<T>(int Key);
+
+public readonly struct ReferenceCodec<T> : IValueCodec<Reference<T>> {
+    public static Reference<T> Read(ref ComponentReader reader) => new(reader.ReadInt32());
+    public static void Write(ComponentWriter writer, Reference<T> value) => writer.Write(value.Key);
+}
+```
+
+A consumer uses `Reference<PanelTag>` directly or inside supported wrappers.
+The generator closes the codec with the same argument and emits a typed call.
+An explicit field codec still wins. Give it a separate ID when it coexists with the open export.
+Overlapping closed and open exports or duplicate open exports produce CAP001 on use.
+The compiler can coalesce identical declarations when it emits assembly metadata.
+
+Use a public top-level struct and a public top-level handwritten codec, each with one type parameter.
+Both parameters can be unconstrained or declare the same non-generic base class as their sole constraint.
+For example, both declarations can use `where T : Definition` for an abstract class `Definition`.
+Additional, mismatched or unsupported constraints produce CAP001 on the consuming member.
+Use a closed field codec for those constraints or for differently shaped mappings.
+
+All closed forms share the exported wire ID. Changing only the type argument leaves the schema
+unchanged. Use this export for codecs whose arguments share wire semantics. Change the ID when
+those semantics change. Use closed field codecs with distinct IDs when the argument affects
+encoding or must affect schema compatibility.
 
 ## Entity references
 
