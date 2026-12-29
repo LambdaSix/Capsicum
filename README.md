@@ -244,6 +244,11 @@ pool.OnEntityCreated += (sender, e) => Console.WriteLine($"created {e.Entity}");
 Components added through `CreateEntity(components)` don't raise `Added`. Releasing an entity raises
 `Removed` only when you ask: `pool.RemoveEntity(entity, notifyComponents: true)`.
 
+Directed event handlers receive an `Entity<T>`. Use `target.Read` for read-only access and `target.Comp`
+for edits. Checked edits require both read and write access. Change order keys with `target.Owner.Replace`.
+Each access resolves the original target, even after nested dispatch. A released target throws.
+Reacquire any local component reference after adding or removing that component type on any entity.
+
 ### Aspects
 
 An `IEntityAspect` packages a reusable composition:

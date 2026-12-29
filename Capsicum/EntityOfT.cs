@@ -1,37 +1,32 @@
 #nullable enable
+using System;
 using Capsicum.Interfaces;
 
 namespace Capsicum;
 
-/// <summary>An entity with one of its struct components by reference, as an event handler receives it; changes through <see cref="Comp"/> change the store.</summary>
+/// <summary>A directed event's target. Each access resolves the original entity and its current component storage.</summary>
+/// <remarks>Reacquire references after adding or removing a <typeparamref name="T"/> on any entity, including during nested events.</remarks>
 public readonly ref struct Entity<T> where T : struct, IComponent {
-    private readonly ref T _comp;
+    private readonly Pool _pool;
+    private readonly EntityHandle _handle;
 
-    internal Entity(Entity owner, ref T comp) {
-        Owner = owner;
-        _comp = ref comp;
+    internal Entity(Entity owner) {
+        _pool = owner.Pool;
+        _handle = owner.Handle;
     }
 
-    /// <summary>The entity that holds the component.</summary>
-    public Entity Owner { get; }
+    /// <summary>The original event target.</summary>
+    /// <exception cref="InvalidOperationException">The target was released, even if the pool reused its object.</exception>
+    public Entity Owner => _pool.TryGetEntity(_handle, out var entity)
+        ? entity
+        : throw new InvalidOperationException("The event target was released.");
 
-    /// <summary>A writable reference directly into component storage.</summary>
-    /// <remarks>
-    /// Adding or removing a <typeparamref name="T"/> on any entity can invalidate this reference.
-    /// Releasing or recycling an entity with that component can also invalidate it.
-    /// Nested event handlers can make any of these changes.
-    /// After such a change, resolve the original handle again and verify the live entity still has the component.
-    /// Reacquire it through <see cref="Entity.Ref{T}"/> or <see cref="Entity.Read{T}"/> instead of using this view.
-    /// Like <see cref="Entity.Ref{T}"/>, this writable reference requires declared read and write access when checked.
-    /// Use <c>Owner.Read&lt;T&gt;()</c> for read-only access and <c>Owner.Replace</c> to change an order key.</remarks>
-    /// <exception cref="System.InvalidOperationException">The component is an order key.</exception>
-    public ref T Comp {
-        get {
-            Owner.CheckRef<T>();
-            return ref _comp;
-        }
-    }
+    /// <summary>Read the component with read access alone, including an order key.</summary>
+    public ref readonly T Read => ref Owner.Read<T>();
 
-    /// <summary>The entity that holds the component.</summary>
+    /// <summary>Access the component with both read and write access. Change order keys through <c>Owner.Replace</c>.</summary>
+    public ref T Comp => ref Owner.Ref<T>();
+
+    /// <summary>The original event target.</summary>
     public static implicit operator Entity(Entity<T> entity) => entity.Owner;
 }
