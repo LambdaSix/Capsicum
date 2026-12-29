@@ -94,29 +94,13 @@ public sealed class EntityEventBus {
     }
 
     private void Invoke<TEvent>(BroadcastSubscription<TEvent> subscription, ref TEvent args) where TEvent : struct {
-        if (AccessChecker is not { } checker || subscription.Declaration is not { } declaration) {
-            subscription.Handler(ref args);
-            return;
-        }
-        var outer = checker.Enter(declaration);
-        try {
-            subscription.Handler(ref args);
-        } finally {
-            checker.Exit(outer);
-        }
+        using var scope = AccessChecker?.Enter(subscription.Declaration);
+        subscription.Handler(ref args);
     }
 
     private void Invoke<TEvent>(DirectedSubscription<TEvent> subscription, Entity entity, ref TEvent args) where TEvent : struct {
-        if (AccessChecker is not { } checker || subscription.Declaration is not { } declaration) {
-            subscription.Invoke(entity, ref args);
-            return;
-        }
-        var outer = checker.Enter(declaration);
-        try {
-            subscription.Invoke(entity, ref args);
-        } finally {
-            checker.Exit(outer);
-        }
+        using var scope = AccessChecker?.Enter(subscription.Declaration);
+        subscription.Invoke(entity, ref args);
     }
 
     private void ThrowIfSealed() {

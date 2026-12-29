@@ -271,11 +271,13 @@ public sealed class EntityEventBusTests {
 
     [Test]
     public void Raising_allocates_nothing() {
-        var bus = new EntityEventBus();
+        var checker = new SystemAccessChecker();
+        var bus = new EntityEventBus { AccessChecker = checker };
+        var access = SystemDeclaration.Create("grow", [typeof(Crop)], [typeof(Crop)]);
         var count = 0;
-        bus.Subscribe(1, (Entity<Crop> crop, ref Harvest _) => crop.Comp.Stage++);
-        bus.Subscribe(1, (ref Rained _) => count++);
-        var crop = new Pool().CreateEntity();
+        bus.Subscribe(1, (Entity<Crop> crop, ref Harvest _) => crop.Comp.Stage++, access);
+        bus.Subscribe(1, (ref Rained _) => count++, access);
+        var crop = new Pool { AccessChecker = checker }.CreateEntity();
         crop.Add(new Crop());
         var harvest = new Harvest();
         var rained = new Rained();
