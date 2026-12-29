@@ -124,29 +124,13 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
 
     private List<Field> Fields(INamedTypeSymbol type, bool unsaved = false, bool allowConstructor = false) {
         if (!_path.Add(type)) throw new ShapeError(type, "Recursive data requires an explicit codec.");
-        var ordered = new SortedDictionary<int, (ISymbol member, AttributeData? attribute)>();
-        foreach (var member in type.GetMembers()) {
-            var attributes = member.GetAttributes();
-            foreach (var attr in attributes) {
-                if (attr.AttributeClass?.ToDisplayString() != "Capsicum.Serialization.DataFieldAttribute") continue;
-                if (attributes.Any(a => a.AttributeClass?.ToDisplayString() == "Capsicum.Serialization.NoSerializeAttribute"))
-                    throw new ShapeError(member, "Cannot combine DataField with NoSerialize.");
-                if (attr.ConstructorArguments.Length != 1 || attr.ConstructorArguments[0].Value is not int index ||
-                    index < 0 || ordered.ContainsKey(index))
-                    throw new ShapeError(member, "Supply a unique nonnegative field index.");
-                ordered.Add(index, (member, attr));
-            }
-        }
-        if (ordered.Count == 0 && !unsaved) {
-            foreach (var member in type.GetMembers().Where(m => ImplicitMember(m, allowConstructor))
-                .OrderBy(m => m.Name, StringComparer.Ordinal))
-                ordered.Add(ordered.Count, (member, null));
-        }
-
         var result = new List<Field>();
-        foreach (var pair in ordered) {
-            var (member, attr) = pair.Value;
-            if (pair.Key != result.Count) throw new ShapeError(member, "Field positions must start at zero without gaps.");
+        foreach (var member in type.GetMembers().OrderBy(m => m.Name, StringComparer.Ordinal)) {
+            var attributes = member.GetAttributes();
+            var attr = attributes.FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Capsicum.Serialization.DataFieldAttribute");
+            if (attr == null && (unsaved || !ImplicitMember(member, allowConstructor))) continue;
+            if (attr != null && attributes.Any(a => a.AttributeClass?.ToDisplayString() == "Capsicum.Serialization.NoSerializeAttribute"))
+                throw new ShapeError(member, "Cannot combine DataField with NoSerialize.");
             bool writable = member is IFieldSymbol { IsReadOnly: false } ||
                 member is IPropertySymbol property && Accessible(property.SetMethod);
             ITypeSymbol? data = member switch {
@@ -157,7 +141,7 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component,
             if (data == null || member.IsStatic || !Accessible(member) || !writable && !allowConstructor)
                 throw new ShapeError(member, "Use an accessible writable instance field or property with accessible get and set/init.");
             var (id, schema) = Value(data, member, attr);
-            result.Add(new Field(member.Name, pair.Key, id, schema, data, writable));
+            result.Add(new Field(member.Name, result.Count, id, schema, data, writable));
         }
         _path.Remove(type);
         return result;

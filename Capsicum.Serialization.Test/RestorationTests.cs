@@ -5,7 +5,7 @@ using NUnit.Framework;
 namespace Capsicum.Serialization.Test;
 
 [RegisterComponent("probe")]
-internal record struct Probe([property: DataField(0, Codec = typeof(ProbeCodec), CodecId = "probe-i32")] int Value) : IComponent;
+internal record struct Probe([property: DataField(Codec = typeof(ProbeCodec), CodecId = "probe-i32")] int Value) : IComponent;
 
 internal struct ProbeCodec : IValueCodec<int> {
     public static int Read(ref ComponentReader reader) {

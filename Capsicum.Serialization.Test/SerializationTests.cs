@@ -139,7 +139,7 @@ public class SerializationTests {
         var target = new Entity();
         byte[] bytes = Write(serializer, source);
         Assert.That(bytes, Is.EqualTo(new byte[] {
-            3,0,0,0, 1,0, 1,7,0,0,0,1, 1,2,0,0,0,0,1,255,255,255,255, 1,0,0,0,1,120
+            1,2,0,0,0,0,1,255,255,255,255, 1,0,0,0,1,120, 3,0,0,0, 1,0, 1,7,0,0,0,1
         }));
         Read(serializer, target, bytes);
         Data result = target.Read<Data>();
@@ -154,14 +154,14 @@ public class SerializationTests {
         Assert.That(target.Read<Data>().Items, Is.Null);
         Assert.That(target.Read<Data>().Labels.IsEmpty, Is.True);
         source.Replace(new Data { Items = [] });
-        Read(serializer, target, Write(serializer, source, 3), 3);
+        Read(serializer, target, Write(serializer, source, 0), 0);
         Assert.That(target.Read<Data>().Items, Is.Empty);
         source.Replace(new Data { Mode = (Mode)1 });
         Assert.Throws<InvalidDataException>(() => Write(serializer, source));
-        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [1,0,0,0], 0));
-        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [2,0], 1));
-        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [1,255,255,255,255], 3));
-        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [255,255,255,127], 4));
+        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [1,0,0,0], 2));
+        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [2,0], 3));
+        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [1,255,255,255,255], 0));
+        Assert.Throws<InvalidDataException>(() => Read(serializer, target, [255,255,255,127], 1));
     }
 
     [Test]

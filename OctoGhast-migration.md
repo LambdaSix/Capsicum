@@ -8,8 +8,8 @@ byte fixtures, rejection cases and schema fingerprints establish whether they ca
    overrides, missing components, invalid data and unsaved network components. Keep paired
    saves and network frames for replay tests.
 2. **Generate registrations alongside the existing ones.** Make implicit names explicit,
-   preserving any removed Component suffix. Number marked primary constructor parameters first,
-   then marked declared members in the old generator's order. Use property targets for records.
+   preserving any removed Component suffix. Compare ordinal member order with the old generator's order.
+   Mark transient members with `[NoSerialize]`. Use property targets for records.
    Translate unsaved markers to the registration flag. Each module exposes its local
    `Generated.Components.Create()`. Keep module selection and composition in the host.
    Compare both registries by exact type and ordinal name. Replace the old assembly attribute,

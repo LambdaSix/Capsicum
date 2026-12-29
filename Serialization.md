@@ -59,12 +59,14 @@ are immutable and sorted by ordinal name. Consumers can filter either list.
   Members must be assignable by the generated helper. Keep accessors free of side effects.
   Use `[NoSerialize]` for transient members or `[property: NoSerialize]` on positional parameters.
   Static members, indexers, backing fields and computed getter-only properties are excluded.
-* Any `[DataField(index)]` selects an explicit layout for that type. Only numbered members participate.
-  Use consecutive positions starting at zero. Target positional properties with `[property: DataField(0)]`.
-  Do not combine `DataField` and `NoSerialize` on the same member. Adding or renaming implicit
-  members can change patch positions. Check existing unnumbered components for new fields on upgrade.
+* `[DataField]` can include an accessible member or select a codec. It never changes ordering.
+  Target positional properties with `[property: DataField(Codec = typeof(MyCodec), CodecId = "distance-mm-v1")]`.
+  Do not combine `DataField` and `NoSerialize` on the same member.
+* Field patch indices follow ordinal member name order. Adding, removing or renaming a member
+  can change indices. When migrating from numbered fields, remove indices, mark transient members
+  with `[NoSerialize]` and check schemas and payload order before reusing existing data.
 * Local nested structs follow the same layout rules. Recursive shapes require a codec.
-  Unsaved components skip implicit fields and reject numbered fields. Empty saved markers have no payload.
+  Unsaved components skip implicit fields and reject explicit data fields. Empty saved markers have no payload.
 * The generator never infers an imported struct's layout. Reference assemblies can omit private members.
   Export a codec or specify a codec for the full declared field type. Built-in primitives, strings,
   enums and supported wrappers retain their built-in representations.

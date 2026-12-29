@@ -14,10 +14,10 @@ internal readonly struct DistanceCodec : IValueCodec<Distance> {
 
 [RegisterComponent("movement")]
 public record struct Movement : IComponent {
-    [DataField(1, Codec = typeof(DistanceCodec), CodecId = "mm-i32")]
+    [DataField(Codec = typeof(DistanceCodec), CodecId = "mm-i32")]
     public Distance Travelled { get; init; }
-    [DataField(0)] public int Speed { get; init; }
-    public bool Dirty { get; init; }
+    public int Speed { get; init; }
+    [NoSerialize] public bool Dirty { get; init; }
 }
 
 public sealed record Label(string Text) : IComponent;
