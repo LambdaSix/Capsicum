@@ -1,6 +1,7 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 
 namespace Capsicum;
 
@@ -27,6 +28,10 @@ public sealed class EntityIndex<TKey> where TKey : notnull {
     public int Count => _handles.Count;
 
     /// <summary>A live view of all registered keys, including stale ones, in unspecified order.</summary>
+    /// <remarks>
+    /// The concrete collection lets a direct <c>foreach</c> use the struct enumerator without boxing or allocating.
+    /// Do not mutate the index during enumeration.
+    /// </remarks>
     public Dictionary<TKey, EntityHandle>.KeyCollection Keys => _handles.Keys;
 
     /// <summary>Whether the key is registered, even if its entity has been released.</summary>
@@ -41,8 +46,8 @@ public sealed class EntityIndex<TKey> where TKey : notnull {
     public bool TryAdd(TKey key, Entity entity) => _handles.TryAdd(key, LiveHandle(entity));
 
     /// <summary>Resolves the registered handle, returning false and a null entity for a missing key or released entity.</summary>
-    public bool TryGet(TKey key, out Entity entity) {
-        entity = null!;
+    public bool TryGet(TKey key, [NotNullWhen(true)] out Entity? entity) {
+        entity = null;
         return _handles.TryGetValue(key, out var handle) && _pool.TryGetEntity(handle, out entity);
     }
 
