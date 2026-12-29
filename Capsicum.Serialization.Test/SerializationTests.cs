@@ -30,8 +30,8 @@ public class SerializationTests {
 
     [Test]
     public void RegistrationsAreScopedSortedAndExact() {
-        Assert.That(_registry.All.Select(s => s.Name), Is.EqualTo(new[] { "Cache", "data", "label", "movement", "numbers" }));
-        Assert.That(_registry.Saved.Select(s => s.Name), Is.EqualTo(new[] { "data", "label", "movement", "numbers" }));
+        Assert.That(_registry.All.Select(s => s.Name), Is.EqualTo(new[] { "Cache", "data", "label", "movement", "numbers", "probe" }));
+        Assert.That(_registry.Saved.Select(s => s.Name), Is.EqualTo(new[] { "data", "label", "movement", "numbers", "probe" }));
         Assert.That(_registry.TryGet("cache", out _), Is.False);
         Assert.That(_registry.TryGet(typeof(object), out _), Is.False);
         Assert.That(_registry.TryGet(typeof(Movement), out var found), Is.True);

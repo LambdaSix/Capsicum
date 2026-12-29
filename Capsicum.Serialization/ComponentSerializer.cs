@@ -64,23 +64,28 @@ public abstract class ComponentSerializer<T>(string name, ImmutableArray<Compone
         Encode(Get(entity), writer);
     }
 
-    public sealed override void Read(Entity entity, ref ComponentReader reader) {
-        Check(entity);
-        bool replace = Has(entity);
-        T value = Decode(ref reader);
-        Attach(entity, value, replace);
-    }
+    public sealed override void Read(Entity entity, ref ComponentReader reader) =>
+        Restore(entity, null, ref reader);
 
     public sealed override void WriteField(Entity entity, int index, ComponentWriter writer) {
         Check(entity, index);
         EncodeField(Get(entity), index, writer);
     }
 
-    public sealed override void ReadField(Entity entity, int index, ref ComponentReader reader) {
+    public sealed override void ReadField(Entity entity, int index, ref ComponentReader reader) =>
+        Restore(entity, index, ref reader);
+
+    private void Restore(Entity entity, int? index, ref ComponentReader reader) {
         Check(entity, index);
+        Pool pool = entity.Pool;
+        EntityHandle handle = entity.Handle;
         bool replace = Has(entity);
-        T basis = replace ? Get(entity) : MissingFieldTarget(entity);
-        T value = DecodeField(basis, index, ref reader);
+        T value = index is int field
+            ? DecodeField(replace ? Get(entity) : MissingFieldTarget(entity), field, ref reader)
+            : Decode(ref reader);
+
+        // A decoder can recycle even the Entity object itself.
+        if (!pool.IsAlive(handle)) throw new InvalidOperationException("Entity was released during decoding.");
         Attach(entity, value, replace);
     }
 
