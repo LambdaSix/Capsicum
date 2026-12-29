@@ -67,12 +67,8 @@ public sealed class SystemSchedule<TContext> where TContext : ISystemContext {
             _observer?.Starting(position, declaration);
 
             int visited;
-            var outer = _checker?.Enter(declaration);
-            try {
+            using (_checker?.Enter(declaration)) {
                 visited = systems[position].Run(in context);
-            }
-            finally {
-                _checker?.Exit(outer);
             }
 
             _observer?.Finished(position, declaration, visited);

@@ -14,13 +14,19 @@ namespace Capsicum.Systems;
 public sealed class SystemAccessChecker {
     private SystemDeclaration? _running;
 
-    internal SystemDeclaration? Enter(SystemDeclaration system) {
+    internal Scope Enter(SystemDeclaration? system) {
+        // A handler without a declaration inherits the caller's checks. Unchecked explicitly suspends them.
+        if (system is null) return default;
         var outer = _running;
         _running = system.IsChecked ? system : null;
-        return outer;
+        return new Scope(this, outer);
     }
 
-    internal void Exit(SystemDeclaration? outer) => _running = outer;
+    internal readonly struct Scope(SystemAccessChecker? checker, SystemDeclaration? outer) : System.IDisposable {
+        public void Dispose() {
+            if (checker is not null) checker._running = outer;
+        }
+    }
 
     internal void Read(int typeId) {
         if (_running is { } system && !system.MayRead(typeId))
