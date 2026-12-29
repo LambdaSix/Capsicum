@@ -211,7 +211,12 @@ static bool TryRestore(ComponentSerializer serializer, Entity scratch, System.Re
 A read can consume part of its input on failure. RequireEnd runs after attachment.
 Bound the whole payload outside the reader. Limit collection sizes for the size of each
 element. The reader checks counts before allocation and detects truncation while decoding.
-The writer leaves the stream open and imposes no size limits. Discard partial writes on failure.
+Give the writer and reader matching `maxElements` and `maxStringBytes` limits.
+Each `Write` or `WriteField` on a component serializer starts a fresh collection budget.
+Nested and sibling collections share that budget. Reuse the writer across payloads to retain its context.
+For each payload, construct a reader with the same limits and the context for that read.
+Custom codecs can use `WriteArrayLength` with `ReadArray` to share the budget.
+The writer leaves the stream open. Discard partial writes on failure.
 
 ## Payload and schema
 
@@ -228,7 +233,9 @@ The writer leaves the stream open and imposes no size limits. Discard partial wr
 | Structural value or component | Concatenated fields in index order, no padding, identifiers or header |
 
 Empty strings and arrays have zero length. Null requires a nullable declaration.
-The defaults allow 16,384 bytes per string and 4,096 array elements in total per reader.
+The defaults allow 16,384 UTF-8 bytes per string, excluding its prefix, and 4,096 array elements per payload.
+Zero limits permit empty values. Negative limits are invalid.
+An oversized built-in value throws `InvalidDataException` during writing.
 Malformed or truncated built-in values throw `InvalidDataException`.
 No input selects a CLR type. The application chooses registrations and framing.
 
