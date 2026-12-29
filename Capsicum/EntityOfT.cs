@@ -17,7 +17,15 @@ public readonly ref struct Entity<T> where T : struct, IComponent {
     public Entity Owner { get; }
 
     /// <summary>The component, in its store.</summary>
-    public ref T Comp => ref _comp;
+    /// <remarks>Like <see cref="Entity.Ref{T}"/>, this writable reference requires declared read and write access when checked.
+    /// Use <c>Owner.Read&lt;T&gt;()</c> for read-only access and <c>Owner.Replace</c> to change an order key.</remarks>
+    /// <exception cref="System.InvalidOperationException">The component is an order key.</exception>
+    public ref T Comp {
+        get {
+            Owner.CheckRef<T>();
+            return ref _comp;
+        }
+    }
 
     /// <summary>The entity that holds the component.</summary>
     public static implicit operator Entity(Entity<T> entity) => entity.Owner;

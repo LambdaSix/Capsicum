@@ -86,10 +86,9 @@ public sealed class EntityEventBus {
     public bool TryRaise<TEvent>(Entity entity, ref TEvent args) where TEvent : struct, ICancellableEvent {
         var handle = Live(entity);
         foreach (var subscription in Directed<TEvent>()) {
-            if (!entity.Pool.IsAlive(handle)) return false;
             if (!entity.Pool.Holds(subscription.ComponentTypeId, handle.Index)) continue;
             Invoke(subscription, entity, ref args);
-            if (args.Cancelled) return false;
+            if (args.Cancelled || !entity.Pool.IsAlive(handle)) return false;
         }
         return true;
     }
