@@ -164,6 +164,6 @@ public sealed class EntityEventBus {
     private sealed class DirectedSubscription<TComponent, TEvent>(int order, SystemDeclaration? declaration, DirectedEventHandler<TComponent, TEvent> handler)
         : DirectedSubscription<TEvent>(order, declaration, ComponentType<TComponent>.Id) where TComponent : struct, IComponent where TEvent : struct {
         public override void Invoke(Entity entity, ref TEvent args) =>
-            handler(new Entity<TComponent>(entity, ref entity.Pool.StructStore<TComponent>().Ref(entity.Handle.Index)), ref args);
+            handler(new Entity<TComponent>(entity), ref args);
     }
 }

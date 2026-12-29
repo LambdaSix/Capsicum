@@ -73,7 +73,7 @@ public sealed class EntityEventBusTests {
         bus.Subscribe(1, (Entity<Crop> _, ref HarvestAttempt args) => args.Seen!.Add("ripe"));
         bus.Subscribe(2, (Entity<Crop> crop, ref HarvestAttempt args) => {
             args.Seen!.Add("owner");
-            if (crop.Comp.Stage < 3) args.Reason = "not ripe";
+            if (crop.Read.Stage < 3) args.Reason = "not ripe";
         });
         bus.Subscribe(3, (Entity<Crop> _, ref HarvestAttempt args) => args.Seen!.Add("zone"));
         var pool = new Pool();
@@ -200,12 +200,70 @@ public sealed class EntityEventBusTests {
     }
 
     [Test]
+    public void Nested_removal_cannot_redirect_a_write_to_the_component_moved_into_the_hole() {
+        var pool = new Pool();
+        var crop = pool.CreateEntity().Add(new Crop());
+        var other = pool.CreateEntity().Add(new Crop { Stage = 2 });
+        var bus = new EntityEventBus();
+        bus.Subscribe(1, (ref Rained _) => crop.Remove<Crop>());
+        bus.Subscribe(1, (Entity<Crop> target, ref Harvest _) => {
+            var rain = new Rained();
+            bus.Raise(ref rain);
+            target.Comp.Stage = 99;
+        });
+
+        var harvest = new Harvest();
+        Assert.Throws<Exceptions.ComponentNotRegisteredException>(() => bus.Raise(crop, ref harvest));
+        Assert.That(other.Read<Crop>().Stage, Is.EqualTo(2));
+    }
+
+    [Test]
+    public void A_handler_cannot_read_a_recycled_target_after_nested_dispatch() {
+        var pool = new Pool();
+        var crop = pool.CreateEntity().Add(new Crop());
+        var bus = new EntityEventBus();
+        bus.Subscribe(1, (ref Rained _) => {
+            pool.RecycleEntity(crop);
+            Assert.That(pool.CreateEntity().Add(new Crop()), Is.SameAs(crop));
+        });
+        bus.Subscribe(1, (Entity<Crop> target, ref Harvest _) => {
+            var rain = new Rained();
+            bus.Raise(ref rain);
+            Assert.Fail($"Read the replacement crop at stage {target.Read.Stage}.");
+        });
+
+        var harvest = new Harvest();
+        Assert.Throws<InvalidOperationException>(() => bus.Raise(crop, ref harvest));
+    }
+
+    [Test]
+    public void A_read_only_handler_sees_the_component_after_it_moves() {
+        var checker = new SystemAccessChecker();
+        var pool = new Pool { AccessChecker = checker };
+        var other = pool.CreateEntity().Add(new Crop());
+        var crop = pool.CreateEntity().Add(new Crop { Stage = 3 });
+        var bus = new EntityEventBus { AccessChecker = checker };
+        bus.Subscribe(1, (ref Rained _) => other.Remove<Crop>(), SystemDeclaration.Unchecked("remove"));
+        bus.Subscribe(1, (Entity<Crop> target, ref Harvest _) => {
+            var rain = new Rained();
+            bus.Raise(ref rain);
+            Assert.That(target.Read.Stage, Is.EqualTo(3));
+        }, SystemDeclaration.Create("inspect", [typeof(Crop)], []));
+
+        var harvest = new Harvest();
+        bus.Raise(crop, ref harvest);
+    }
+
+    [Test]
     public void A_handler_cannot_bypass_order_maintenance_through_a_component_reference() {
         var pool = new Pool();
         pool.OrderBy<Serial>();
         var entity = pool.CreateEntity().Add(new Serial(1));
         var bus = new EntityEventBus();
-        bus.Subscribe(1, (Entity<Serial> target, ref Harvest _) => target.Comp = new Serial(2));
+        bus.Subscribe(1, (Entity<Serial> target, ref Harvest _) => {
+            Assert.That(target.Read.Value, Is.EqualTo(1));
+            target.Comp = new Serial(2);
+        });
         var harvest = new Harvest();
         Assert.Throws<InvalidOperationException>(() => bus.Raise(entity, ref harvest));
         Assert.That(entity.Read<Serial>().Value, Is.EqualTo(1));
