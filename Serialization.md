@@ -61,11 +61,25 @@ are immutable and sorted by ordinal name. Consumers can filter either list.
 * Apply the same field attributes to nested non-generic value structs. Recursive shapes
   require a codec. Unsaved registrations cannot have persisted fields. A saved marker
   with no fields has a zero-byte payload.
+* Automatic structural serialization requires a type defined in the current compilation.
+  Reference assemblies can omit private persisted members, even when the visible fields
+  have consecutive indices. Use an explicit codec for imported structs, including those
+  with only public fields. This rule applies inside local structs, nullable values and
+  collections. Built-in primitives, strings, enums and supported wrappers remain available.
+  For an imported `Statistics`, use `IValueCodec<Statistics>` on a direct field.
+  For `Statistics?[]`, use `IValueCodec<Statistics?[]>` and handle both framing layers.
+  Separate assemblies can still generate and combine their own component manifests.
 * For a custom representation implement `IValueCodec<T>` on a concrete accessible top-level type.
   Set both `Codec = typeof(MyCodec)` and `CodecId = "distance-mm-v1"` on the field.
   This selects exactly one codec for the entire declared type, including any null or collection framing.
   Use `reader.Context` and `writer.Context` for caller-supplied tables or validation state.
-  Change the ID whenever wire semantics change. The generator cannot inspect codec behavior.
+  Each CodecId names a stable wire representation. Within one compilation the generator
+  compares IDs ordinally across components and nested fields. Reuse an ID only with
+  the same codec implementation and declared value type, including nullability.
+  CAP001 identifies conflicting uses. The schema records only the ID for a custom codec.
+  Coordinate IDs across assemblies and maintain compatible implementations across releases.
+  Change the ID when wire semantics change. Version incompatible saves and protocols.
+  The generator cannot verify codec behavior or compare independently compiled manifests.
 * Derive handwritten serializers from `StructSerializer<T>` or `ClassSerializer<T>`.
   Implement Encode, Decode and their field variants. Keep metadata and code in agreement.
   Decode classes into fresh instances of exactly T. Return a copy for patches.
@@ -81,10 +95,17 @@ Unsaved payload operations throw `NotSupportedException`. Has returns false on r
 Remove skips absent components, and saved I/O on released entities throws `InvalidOperationException`.
 Discard entity references on recycling.
 
-Restore decodes before attaching. Declare both read and write access during checked systems.
+Restore captures the pool and generational handle before decoding a component or field.
+Immediately before attachment it checks that the original handle is still live.
+If decoding returns after releasing the target, restore throws `InvalidOperationException`.
+This also applies when the pool reuses the slot or the same Entity object.
+Restore never attaches to that replacement or raises attachment events on it.
+It cannot undo changes made by a decoder, including entity release and notifications.
+
+Declare both read and write access during checked systems.
 Normal store events and order constraints apply, including Added on first attachment,
 Replaced on replacement and Changed for a struct replacement. A patch replaces the value
-instead of mutating a store reference. User callbacks and custom code have no rollback.
+instead of mutating a store reference.
 
 Give each reader only its allowed bytes. Reject unknown names before dispatch.
 For a single framed payload, use a scratch entity if trailing data must prevent publication:

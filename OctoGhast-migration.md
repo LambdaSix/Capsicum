@@ -19,6 +19,12 @@ byte fixtures, rejection cases and schema fingerprints establish whether they ca
    three decimal coordinates, Int32 definition indexes in first-use order and nonnegative
    Int64 milliseconds. Keep validation and resolution in the game. Adapt existing custom value
    methods explicitly, including any nullable or array framing around those values.
+   Inventory shared structs defined outside each component assembly, including nested uses.
+   Supply an explicit codec for the full declared field type, even for public-only structs.
+   Keep automatic structural fields local. Shared enums retain their built-in encoding.
+   Audit existing codec IDs across modules. Reuse one implementation and declared type per ID.
+   Compare bytes against fixtures and assign a new ID when the representation changes.
+   Check fingerprints even when a codec reproduces the old bytes.
 4. **Adapt world persistence.** Warm both active and waiting pools. In
    `CataclysmWorldEntitiesSaveUnitCodec`, keep the name table, identity, length bounds,
    whole/removed/fields tags and comparison against the prototype basis. Iterate `Saved`,
@@ -26,6 +32,9 @@ byte fixtures, rejection cases and schema fingerprints establish whether they ca
    In `WorldEntities`, resolve names through TryGet. Pass each bounded slice to Read or
    ReadField and require exact consumption on scratch entities. Keep prototype completion,
    identity checks, parent links, paused-time handling and publication in the game.
+   Keep the scratch entity alive through decoding. If a decoder releases it and returns,
+   restore throws `InvalidOperationException`. Discard the stale reference and account for
+   callback side effects before retrying. Never destroy a recycled occupant as cleanup.
    Reject unexpected duplicate whole components before Read because it can replace.
    Remove uses the typed store. A first field patch adds the decoded struct directly.
    Existing patches raise replacement events and maintain ordering. Check observers and
