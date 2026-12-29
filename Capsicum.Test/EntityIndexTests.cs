@@ -97,6 +97,30 @@ public sealed class EntityIndexTests {
     }
 
     [Test]
+    public void Enumerating_keys_directly_allocates_nothing() {
+        const int iterations = 1000;
+        var pool = new Pool();
+        var index = new EntityIndex<int>(pool);
+        index.Add(1, pool.CreateEntity());
+        index.Add(2, pool.CreateEntity());
+
+        int Run() {
+            var sum = 0;
+            for (var i = 0; i < iterations; i++)
+                foreach (var key in index.Keys)
+                    sum += key;
+            return sum;
+        }
+
+        Assert.That(Run(), Is.EqualTo(3 * iterations));
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var sum = Run();
+        var allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.That(sum, Is.EqualTo(3 * iterations));
+        Assert.That(allocated, Is.Zero);
+    }
+
+    [Test]
     public void Lookup_removal_and_insertion_within_capacity_allocate_nothing() {
         const int iterations = 1000;
         var pool = new Pool();
