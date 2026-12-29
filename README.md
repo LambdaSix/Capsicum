@@ -211,8 +211,26 @@ if (pool.TryGetEntity(handle, out var live)) {
 pool.IsAlive(handle);                           // false once the entity is released
 ```
 
-Released slot indices are reused first-in first-out with their generation incremented. `Entity` objects
-are never reused: a released entity reports no components and refuses new ones.
+Released slot indices are reused first-in first-out with their generation incremented.
+`Destroy` and `RemoveEntity` retire the object. `RecycleEntity` also lets the pool reuse the object,
+so keep a handle across releases.
+
+### Entity indexes
+
+Use an `EntityIndex<TKey>` to find live entities by application keys in one pool.
+
+```csharp
+var players = new EntityIndex<string>(pool, capacity: 64, comparer: StringComparer.OrdinalIgnoreCase);
+players.Add("Ada", player);
+if (players.TryGet("ada", out var current)) Console.WriteLine(current.Handle);
+players.Remove("Ada"); // leaves the entity alive
+```
+
+Use `TryGet` to resolve a live entity. Use `TryGetHandle` to compare the original registration even after release.
+The unordered `Keys` and `Handles` views enumerate all registrations without allocating.
+Each key contributes one handle, so multiple keys can yield the same handle.
+Release leaves `Count` and `ContainsKey` unchanged. Remove the key or clear the index before reusing it.
+For duplicate keys, `Add` throws and `TryAdd` returns false. Both reject foreign or released entities.
 
 ### Events
 
@@ -228,6 +246,11 @@ pool.OnEntityCreated += (sender, e) => Console.WriteLine($"created {e.Entity}");
 
 Components added through `CreateEntity(components)` don't raise `Added`. Releasing an entity raises
 `Removed` only when you ask: `pool.RemoveEntity(entity, notifyComponents: true)`.
+
+Directed event handlers receive an `Entity<T>`. Use `target.Read` for read-only access and `target.Comp`
+for edits. Checked edits require both read and write access. Change order keys with `target.Owner.Replace`.
+Each access resolves the original target, even after nested dispatch. A released target throws.
+Reacquire any local component reference after adding or removing that component type on any entity.
 
 ### Aspects
 

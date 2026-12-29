@@ -86,38 +86,21 @@ public sealed class EntityEventBus {
     public bool TryRaise<TEvent>(Entity entity, ref TEvent args) where TEvent : struct, ICancellableEvent {
         var handle = Live(entity);
         foreach (var subscription in Directed<TEvent>()) {
-            if (!entity.Pool.IsAlive(handle)) return false;
             if (!entity.Pool.Holds(subscription.ComponentTypeId, handle.Index)) continue;
             Invoke(subscription, entity, ref args);
-            if (args.Cancelled) return false;
+            if (args.Cancelled || !entity.Pool.IsAlive(handle)) return false;
         }
         return true;
     }
 
     private void Invoke<TEvent>(BroadcastSubscription<TEvent> subscription, ref TEvent args) where TEvent : struct {
-        if (AccessChecker is not { } checker || subscription.Declaration is not { } declaration) {
-            subscription.Handler(ref args);
-            return;
-        }
-        var outer = checker.Enter(declaration);
-        try {
-            subscription.Handler(ref args);
-        } finally {
-            checker.Exit(outer);
-        }
+        using var scope = AccessChecker?.Enter(subscription.Declaration);
+        subscription.Handler(ref args);
     }
 
     private void Invoke<TEvent>(DirectedSubscription<TEvent> subscription, Entity entity, ref TEvent args) where TEvent : struct {
-        if (AccessChecker is not { } checker || subscription.Declaration is not { } declaration) {
-            subscription.Invoke(entity, ref args);
-            return;
-        }
-        var outer = checker.Enter(declaration);
-        try {
-            subscription.Invoke(entity, ref args);
-        } finally {
-            checker.Exit(outer);
-        }
+        using var scope = AccessChecker?.Enter(subscription.Declaration);
+        subscription.Invoke(entity, ref args);
     }
 
     private void ThrowIfSealed() {
@@ -165,6 +148,6 @@ public sealed class EntityEventBus {
     private sealed class DirectedSubscription<TComponent, TEvent>(int order, SystemDeclaration? declaration, DirectedEventHandler<TComponent, TEvent> handler)
         : DirectedSubscription<TEvent>(order, declaration, ComponentType<TComponent>.Id) where TComponent : struct, IComponent where TEvent : struct {
         public override void Invoke(Entity entity, ref TEvent args) =>
-            handler(new Entity<TComponent>(entity, ref entity.Pool.StructStore<TComponent>().Ref(entity.Handle.Index)), ref args);
+            handler(new Entity<TComponent>(entity), ref args);
     }
 }
