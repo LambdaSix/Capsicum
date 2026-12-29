@@ -167,6 +167,10 @@ internal sealed class SerializerEmitter(INamedTypeSymbol component) {
         }
 
         if (data is INamedTypeSymbol { TypeKind: TypeKind.Struct, IsGenericType: false, IsRefLikeType: false } nested) {
+            // Reference assemblies can omit private persisted members. Only infer shapes from source.
+            if (!SymbolEqualityComparer.Default.Equals(component.ContainingModule, nested.ContainingModule))
+                throw new ShapeError(member, $"Cannot infer the complete schema of external struct {type}. " +
+                    "Specify an IValueCodec for the declared field type and a stable CodecId.");
             var fields = Fields(nested);
             if (fields.Count > 0)
                 return ("{" + string.Join(",", fields.Select(f => f.Name + ":" + f.Schema)) + "}",

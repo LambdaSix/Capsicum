@@ -19,12 +19,74 @@ public class GeneratorTests {
 
         """;
 
-    private static GeneratorDriverRunResult Compile(string body, out Compilation result) {
+    private static GeneratorDriverRunResult Compile(string body, out Compilation result, params MetadataReference[] dependencies) {
         var compilation = CSharpCompilation.Create("Consumer" + Guid.NewGuid().ToString("N"),
-            [CSharpSyntaxTree.ParseText(Header + body)], References,
+            [CSharpSyntaxTree.ParseText(Header + body)], References.Concat(dependencies),
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
         return CSharpGeneratorDriver.Create(new ComponentGenerator()).RunGeneratorsAndUpdateCompilation(
             compilation, out result, out _).GetRunResult();
+    }
+
+    private static MetadataReference SharedValues(bool referenceAssembly = true) {
+        var run = Compile("""
+            public struct Statistics {
+                [DataField(0)] public int Health;
+                [DataField(1)] private int Armour;
+            }
+            public struct HiddenProperty {
+                [DataField(0)] public int Health;
+                [DataField(1)] private int Armour { get; set; }
+            }
+            public struct PublicStats { [DataField(0)] public int Health; }
+            public enum Rank : byte { First, Second }
+            """, out var dependency);
+        Assert.That(run.Diagnostics, Is.Empty);
+        using var stream = new MemoryStream();
+        var emitted = dependency.Emit(stream, options: new Microsoft.CodeAnalysis.Emit.EmitOptions(
+            metadataOnly: referenceAssembly, includePrivateMembers: !referenceAssembly));
+        Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
+        return MetadataReference.CreateFromImage(stream.ToArray());
+    }
+
+    [TestCase("Statistics", false)]
+    [TestCase("Statistics", true)]
+    [TestCase("PublicStats")]
+    [TestCase("HiddenProperty")]
+    [TestCase("Local")]
+    [TestCase("Statistics[]")]
+    [TestCase("Statistics?")]
+    [TestCase("System.Collections.Immutable.ImmutableArray<Statistics>")]
+    public void ExternalStructuresRequireCodecs(string type, bool referenceAssembly = true) {
+        var run = Compile($$"""
+            public struct Local { [DataField(0)] public Statistics Stats; }
+            [RegisterComponent("player")] public struct Player : IComponent {
+                [DataField(0)] public {{type}} Value;
+            }
+            """, out _, SharedValues(referenceAssembly));
+        var diagnostic = run.Diagnostics.Single();
+        Assert.That(diagnostic.Id, Is.EqualTo("CAP001"));
+        Assert.That(diagnostic.Severity, Is.EqualTo(DiagnosticSeverity.Error));
+        Assert.That(diagnostic.Location.IsInSource, Is.True);
+        Assert.That(diagnostic.GetMessage(), Does.Contain(type is "PublicStats" or "HiddenProperty" ? type : "Statistics")
+            .And.Contain(type == "Local" ? "Local.Stats" : "Player.Value").And.Contain("IValueCodec"));
+    }
+
+    [Test]
+    public void ExternalCodecAndBuiltInShapesCompileFromMetadata() {
+        var run = Compile("""
+            public struct StatsCodec : IValueCodec<PublicStats> {
+                public static PublicStats Read(ref ComponentReader r) => new() { Health = r.ReadInt32() };
+                public static void Write(ComponentWriter w, PublicStats value) => w.Write(value.Health);
+            }
+            [RegisterComponent("player")] public struct Player : IComponent {
+                [DataField(0, Codec = typeof(StatsCodec), CodecId = "stats")] public PublicStats Value;
+                [DataField(1)] public System.Collections.Immutable.ImmutableArray<Rank?[]> Ranks;
+                [DataField(2)] public string?[] Names;
+            }
+            """, out var result, SharedValues());
+        Assert.That(run.Diagnostics, Is.Empty);
+        var emitted = result.Emit(Stream.Null);
+        Assert.That(emitted.Success, Is.True, string.Join("\n", emitted.Diagnostics));
     }
 
     private const string Declaration = """
