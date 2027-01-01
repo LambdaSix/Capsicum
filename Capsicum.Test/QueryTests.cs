@@ -96,6 +96,41 @@ namespace Capsicum.Test {
             Assert.That(buffer, Is.EqualTo(entities));
         }
 
+        private static readonly Comparison<Entity> ByNameThenIndex = (left, right) => {
+            var order = string.CompareOrdinal(left.GetComponentOf<FakeComponent>().Name,
+                                              right.GetComponentOf<FakeComponent>().Name);
+            return order != 0 ? order : left.Handle.Index.CompareTo(right.Handle.Index);
+        };
+
+        [Test]
+        public void QueryIntoUsesCallerOrderAcrossFilteringAndSlotReuse() {
+            var pool = new Pool();
+            var first = pool.CreateEntity();
+            var second = pool.CreateEntity();
+            var third = pool.CreateEntity();
+            pool.CreateEntity(new IComponent[] {new FakeComponent(), new OtherComponent()});
+            pool.CreateEntity();
+            third.AddComponent(new FakeComponent {Name = "a"});
+            second.AddComponent(new FakeComponent {Name = "a"});
+            first.AddComponent(new FakeComponent {Name = "b"});
+
+            var query = pool.Query().With<FakeComponent>().Without<OtherComponent>();
+            var buffer = new List<Entity>();
+            pool.QueryInto(query, buffer, ByNameThenIndex);
+            Assert.That(buffer, Is.EqualTo(new[] {second, third, first}));
+
+            second.Destroy();
+            var replacement = pool.CreateEntity(new IComponent[] {new FakeComponent {Name = "c"}});
+            Assert.That(replacement.Handle.Index, Is.EqualTo(second.Handle.Index));
+            pool.QueryInto(query, buffer, ByNameThenIndex);
+            Assert.That(buffer, Is.EqualTo(new[] {third, first, replacement}));
+            pool.QueryInto(query, buffer);
+            Assert.That(buffer, Is.EqualTo(new[] {first, replacement, third}));
+
+            pool.QueryInto(query.With<ExtraComponent>(), buffer, ByNameThenIndex);
+            Assert.That(buffer, Is.Empty);
+        }
+
         [Test]
         public void AddingAQueriedComponentDuringEnumerationThrows() {
             var pool = new Pool();
@@ -152,11 +187,19 @@ namespace Capsicum.Test {
         }
 
         [Test]
-        public void QueryIntoRejectsAnotherPoolsQuery() {
+        public void QueryIntoValidatesArgumentsBeforeClearingTheBuffer() {
             var pool = new Pool();
-            var other = new Pool();
+            var foreign = new Pool().Query();
+            var sentinel = pool.CreateEntity();
+            var buffer = new List<Entity> {sentinel};
 
-            Assert.Throws<ArgumentException>(() => pool.QueryInto(other.Query(), new List<Entity>()));
+            Assert.Throws<ArgumentNullException>(() => pool.QueryInto(pool.Query(), null));
+            Assert.Throws<ArgumentNullException>(() => pool.QueryInto(pool.Query(), null, ByNameThenIndex));
+            Assert.Throws<ArgumentNullException>(() => pool.QueryInto(pool.Query().With<FakeComponent>(), buffer, null));
+            Assert.Throws<ArgumentException>(() => pool.QueryInto(foreign, buffer));
+            Assert.Throws<ArgumentException>(() => pool.QueryInto(foreign, buffer, ByNameThenIndex));
+            Assert.Throws<ArgumentException>(() => pool.QueryInto(default, buffer, ByNameThenIndex));
+            Assert.That(buffer, Is.EqualTo(new[] {sentinel}));
         }
 
         private sealed class ExtraComponent : IComponent {}

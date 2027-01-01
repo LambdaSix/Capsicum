@@ -10,7 +10,7 @@ namespace Capsicum {
     /// </summary>
     /// <remarks>
     /// Removal swaps the last dense entry into the hole, so dense order depends on add/remove history.
-    /// Use <see cref="Pool.QueryInto"/> where iteration order must be stable.
+    /// Use <see cref="Pool.QueryInto(Query, System.Collections.Generic.List{Entity})"/> where iteration order must be stable.
     /// </remarks>
     public sealed class ComponentStore<T> : ComponentStore where T : class, IComponent {
         private const int InitialDenseCapacity = 4;

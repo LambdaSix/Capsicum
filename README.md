@@ -26,7 +26,7 @@ pauses matter.
 - **Allocation-free queries.** `pool.Query().With<A>().Without<B>()` is a struct with a struct enumerator. It walks the smallest store it requires.
 - **Struct components with `ref` access.** A struct component lives inline in its store; `entity.Ref<T>()` changes it in place and `entity.Read<T>()` reads it without a copy. Class and struct components mix in one entity and one query.
 - **Pooled side store for variable-size data.** A `RunStore<T>` hands out runs of elements reached by a `RunHandle` kept in a struct component, read and written as a `Span<T>`, with a fixed capacity and no growth once warm.
-- **Deterministic ordering when you need it.** An `EntityOrder` walks entities by a key component (a spawn serial) without sorting per walk; `Pool.QueryInto` fills a reused list sorted by entity index.
+- **Deterministic ordering when you need it.** An `EntityOrder` walks entities by a key component (a spawn serial) without sorting per walk; `Pool.QueryInto` fills a reused list sorted by entity index or a caller-supplied comparison.
 - **Generational handles.** An `EntityHandle` names a slot plus the generation it was created on, so a stale handle never resolves to the slot's new occupant.
 - **Safe iteration.** Adding or removing a component type a query depends on while it runs throws, instead of skipping or repeating entities.
 - **Typed events.** Each component type has its own `Added`, `Removed` and `Replaced` events, with no per-entity subscriptions.
@@ -122,6 +122,11 @@ void Tick(Pool pool) {
         entity.AddComponent(new Frozen());                     // safe: not enumerating a store
 }
 ```
+
+Pass a cached `Comparison<Entity>` as the third argument to sort the same buffer in a custom order,
+for example `pool.QueryInto(pool.Query().With<Velocity>(), _buffer, byPriority)`. For deterministic
+results, break ties with a unique key. The sort is unstable. During comparison, leave the buffer and
+the pool's structure unchanged. A collected entity can become stale after release or recycling.
 
 Changing a store the running query names, or creating or releasing entities during a query with no
 `With` clause, throws `InvalidOperationException`. Changing unrelated component types is allowed.
@@ -386,7 +391,7 @@ not for durable saves that must survive refactoring.
 | Type lookup | A static generic cache (`ComponentType<T>.Id`) indexes the pool's store array, with no dictionary on the hot path. |
 | Identity | `EntityHandle` = slot index + generation. Index 0 is never issued. |
 | Hashing | `Entity` hashes the issuing pool identity and handle for in-process use only. `EntityHandle` uses a fixed combination of index and generation, never a per-process seed. |
-| Ordering | Stores iterate in insertion/removal order. `QueryInto` and `Pool` enumeration are in handle index order. An `EntityOrder` is in key order. |
+| Ordering | Stores iterate in insertion/removal order. `QueryInto` defaults to handle index order, as used by `Pool` enumeration. An `EntityOrder` is in key order. |
 | Struct storage | A struct store keeps components in a dense `T[]`; `ref` access points into it. Class and struct stores sit side by side. |
 | Systems | An explicit ordered list; declarations are validated, never used to reorder. No threading. |
 | Run stores | One `T[]` of `Capacity` slots of `RunLength` elements, grown by doubling; a free stack reuses slots; a handle is slot + generation + length. |
