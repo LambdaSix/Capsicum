@@ -73,6 +73,50 @@ public class CreationFailureTests {
         Assert.That(pool.CreateEntity().Handle.Index, Is.Not.EqualTo(next.Handle.Index));
     }
 
+    private readonly record struct FragileKey(Func<long> ReadKey) : IComponent, IOrderKey {
+        public long OrderKey => ReadKey();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Rollback_never_reads_the_key_even_when_order_insertion_failed(bool failDuringInsert) {
+        var pool = new Pool();
+        var order = pool.OrderBy<FragileKey>();
+        var other = pool.CreateEntity().Add(new FragileKey(() => 2));
+        var expected = new ApplicationException();
+        Entity partial = default;
+        var reads = 0;
+        var attached = false;
+        long ReadKey() {
+            if (attached || reads >= 2) throw new InvalidOperationException("Key read during rollback");
+            // Validation succeeds before the observer tries to insert the key.
+            if (++reads == 2 && failDuringInsert) throw expected;
+            return 1;
+        }
+
+        pool.OnEntityCreated += (_, args) => {
+            if (partial.Handle.IsValid) return;
+            partial = args.Entity;
+            partial.Add(new FragileKey(ReadKey));
+            attached = true;
+            throw expected;
+        };
+
+        Assert.That(Assert.Throws<ApplicationException>(() => pool.CreateEntity()), Is.SameAs(expected));
+        Assert.That(attached, Is.EqualTo(!failDuringInsert));
+        Assert.That(pool.IsAlive(partial.Handle), Is.False);
+        Assert.That(pool.Count, Is.EqualTo(1));
+        Assert.That(pool.StructComponents<FragileKey>().Count, Is.EqualTo(1));
+        Assert.That(order.Count, Is.EqualTo(1));
+
+        var next = pool.CreateEntity().Add(new FragileKey(() => 1));
+        Assert.That(next.Handle.Index, Is.EqualTo(partial.Handle.Index));
+        Assert.That(next.Handle.Generation, Is.EqualTo(partial.Handle.Generation + 1));
+        var ordered = new List<Entity>();
+        foreach (var entity in order) ordered.Add(entity);
+        Assert.That(ordered, Is.EqualTo(new[] { next, other }));
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public void An_exception_after_slot_reuse_leaves_the_successor_untouched(bool observer) {

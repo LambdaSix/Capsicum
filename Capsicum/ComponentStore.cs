@@ -26,5 +26,7 @@ namespace Capsicum {
         internal abstract void AddUntyped(Entity entity, IComponent component, bool notify);
 
         internal abstract void Remove(Entity entity, bool notify);
+
+        internal virtual void RollbackCreation(Entity entity) => Remove(entity, notify: false);
     }
 }

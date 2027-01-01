@@ -269,7 +269,7 @@ namespace Capsicum {
                 // A failed creation only undoes writes already checked at insertion. They may have
                 // belonged to a nested system whose access scope ended before the exception reached us.
                 if (reason != ReleaseReason.FailedCreation) CheckWriteOfEach(_stores, index);
-                ReleaseSlot(entity, notifyComponents);
+                ReleaseSlot(entity, notifyComponents, reason);
             }
             finally {
                 // If a subscriber throws, the still-live slot can be released again.
@@ -277,12 +277,14 @@ namespace Capsicum {
             }
         }
 
-        private void ReleaseSlot(Entity entity, bool notifyComponents) {
+        private void ReleaseSlot(Entity entity, bool notifyComponents, ReleaseReason reason) {
             var index = entity.Handle.Index;
             var stores = _stores;
             for (var id = 0; id < stores.Length; id++) {
                 var store = stores[id];
-                if (store != null && store.Has(index)) store.Remove(entity, notifyComponents);
+                if (store == null || !store.Has(index)) continue;
+                if (reason == ReleaseReason.FailedCreation) store.RollbackCreation(entity);
+                else store.Remove(entity, notifyComponents);
             }
 
             if (IsListed(index)) Count--;
