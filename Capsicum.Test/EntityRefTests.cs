@@ -146,6 +146,7 @@ public class EntityRefTests {
             pool.CreateEntity().Add(new Health(9));
         }
         store.Replaced += (Entity e, in Health old, in Health current) => Reuse(e);
+        store.Replaced += (Entity e, in Health old, in Health current) => late++;
         store.Changed += (Entity e, in Health current, string? field) => Reuse(e);
         store.Changed += (Entity e, in Health current, string? field) => late++;
         if (replace) target.Replace(new Health(2));

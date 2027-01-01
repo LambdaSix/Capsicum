@@ -14,6 +14,8 @@ namespace Capsicum;
 /// <remarks>
 /// Removal swaps the last dense entry into the hole, so dense order depends on add/remove history; use an <see cref="EntityOrder"/> where iteration order must be stable.
 /// A <c>ref</c> into the store is valid until the next add or remove of this type, which may move or grow the dense array.
+/// Events deliver shallow snapshots of the operation's values in subscription order. A subscriber may change storage
+/// without changing later subscribers' payloads. Releasing the entity stops delivery, including any pending Changed event.
 /// </remarks>
 public sealed class StructComponentStore<T> : ComponentStore where T : struct, IComponent {
     private const int InitialDenseCapacity = 4;
@@ -87,7 +89,7 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
         Version++;
 
         foreach (var observer in _observers) observer.Added(entity, component);
-        if (notify) Added?.Invoke(entity, component);
+        if (notify && Added is { } added) Notify(added, entity, component);
     }
 
     internal override void Remove(Entity entity, bool notify) {
@@ -109,7 +111,16 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
         Version++;
 
         foreach (var observer in _observers) observer.Removed(entity, removed);
-        if (notify) Removed?.Invoke(entity, removed);
+        if (notify && Removed is { } handlers) Notify(handlers, entity, removed);
+    }
+
+    // Take the payload by value: an in argument can point into storage that a subscriber moves or edits.
+    private static void Notify(StructComponentEventHandler<T> handlers, Entity entity, T snapshot) {
+        var target = entity.Capture();
+        foreach (var handler in Delegate.EnumerateInvocationList(handlers)) {
+            handler(entity, snapshot);
+            if (!target.IsAlive) return;
+        }
     }
 
     internal void Replace(Entity entity, in T component) {
@@ -120,17 +131,20 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
         foreach (var observer in _observers) observer.Replaced(entity, previous, component);
         if (Replaced == null && Changed == null) return;
 
-        // A subscriber may recycle the very object being dispatched, even between Replaced and Changed.
+        // Both events describe the same replacement, even if a handler changes the source of the in argument.
+        var current = component;
         var target = entity.Capture();
         foreach (var handler in Delegate.EnumerateInvocationList(Replaced)) {
-            handler(entity, previous, component);
+            handler(entity, previous, current);
             if (!target.IsAlive) return;
         }
-        NotifyChanged(target, entity, component, null);
+        NotifyChanged(target, entity, current, null);
     }
 
     internal void Dirty(Entity entity, string? field) {
-        if (Changed != null) NotifyChanged(entity.Capture(), entity, Ref(entity.Handle.Index), field);
+        if (Changed == null) return;
+        var snapshot = Ref(entity.Handle.Index);
+        NotifyChanged(entity.Capture(), entity, snapshot, field);
     }
 
     private void NotifyChanged(EntityRef target, Entity entity, in T component, string? field) {
