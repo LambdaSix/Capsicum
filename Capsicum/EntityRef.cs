@@ -55,7 +55,7 @@ public readonly struct EntityRef : IEquatable<EntityRef> {
     public ref T Ref<T>() where T : struct, IComponent => ref RequireEntity().Ref<T>();
 
     /// <summary>Replace an existing struct and update any order it keys.</summary>
-    public void Replace<T>(in T component) where T : struct, IComponent => RequireEntity().Replace(component);
+    public void Replace<T>(in T component) where T : struct, IComponent => RequireEntity().ReplaceValue(component);
 
     /// <summary>Report a change made in place.</summary>
     public void Dirty<T>() where T : struct, IComponent => RequireEntity().Dirty<T>();

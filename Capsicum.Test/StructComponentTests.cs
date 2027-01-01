@@ -200,12 +200,12 @@ public class StructComponentTests {
         if (adding) {
             store.Added += Recycle;
             store.Added += Record;
-            entity.Add(new Health(42));
+            Assert.Throws<InvalidOperationException>(() => entity.Add(new Health(42)));
         } else {
             entity.Add(new Health(42));
             store.Removed += Recycle;
             store.Removed += Record;
-            entity.Remove<Health>();
+            Assert.Throws<InvalidOperationException>(() => entity.Remove<Health>());
         }
 
         Assert.That(target.IsAlive, Is.False);
