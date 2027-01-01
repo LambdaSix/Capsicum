@@ -7,19 +7,14 @@ namespace Capsicum;
 /// <summary>A directed event's target. Each access resolves the original entity and its current component storage.</summary>
 /// <remarks>Reacquire references after adding or removing a <typeparamref name="T"/> on any entity, including during nested events.</remarks>
 public readonly ref struct Entity<T> where T : struct, IComponent {
-    private readonly Pool _pool;
-    private readonly EntityHandle _handle;
+    /// <summary>The original event target, safe to retain across callbacks.</summary>
+    public EntityRef Target { get; }
 
-    internal Entity(Entity owner) {
-        _pool = owner.Pool;
-        _handle = owner.Handle;
-    }
+    internal Entity(Entity owner) => Target = owner.Capture();
 
     /// <summary>The original event target.</summary>
     /// <exception cref="InvalidOperationException">The target was released, even if the pool reused its object.</exception>
-    public Entity Owner => _pool.TryGetEntity(_handle, out var entity)
-        ? entity
-        : throw new InvalidOperationException("The event target was released.");
+    public Entity Owner => Target.RequireEntity();
 
     /// <summary>Read the component with read access alone, including an order key.</summary>
     public ref readonly T Read => ref Owner.Read<T>();

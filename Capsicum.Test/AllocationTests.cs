@@ -142,6 +142,67 @@ namespace Capsicum.Test {
         }
 
         [Test]
+        public void CheckedCollectionReadsAndNotificationsAllocateNothingOnceWarm() {
+            var buffer = new List<EntityRef>(EntityCount);
+            foreach (var entity in _entities) entity.Add(new Health(1));
+            var changes = 0;
+            _pool.StructComponents<Health>().Changed += (Entity e, in Health value, string field) => changes++;
+
+            var bytes = AllocatedBy(() => {
+                for (var n = 0; n < Iterations; n++) {
+                    _pool.QueryRefsInto(_pool.Query().With<FakeComponent>(), buffer);
+                    foreach (var target in buffer) {
+                        if (!target.TryRead<Health>(out var hp)) continue;
+                        target.Ref<Health>().Points = hp.Points + 1;
+                        target.Dirty<Health>();
+                    }
+                }
+            });
+
+            Assert.That(changes, Is.EqualTo(2 * EntityCount * Iterations));
+            Assert.That(bytes, Is.Zero);
+        }
+
+        [Test]
+        public void MultipleStructSubscribersAllocateNothingOnceWarm() {
+            var entity = _entities[0];
+            var store = _pool.StructComponents<Health>();
+            var calls = 0;
+            for (var i = 0; i < 2; i++) {
+                store.Added += (Entity e, in Health hp) => calls++;
+                store.Removed += (Entity e, in Health hp) => calls++;
+                store.Replaced += (Entity e, in Health old, in Health current) => calls++;
+                store.Changed += (Entity e, in Health hp, string field) => calls++;
+            }
+
+            var bytes = AllocatedBy(() => {
+                for (var n = 0; n < Iterations; n++) {
+                    entity.Add(new Health(1));
+                    entity.Replace(new Health(2));
+                    entity.Dirty<Health>();
+                    entity.Remove<Health>();
+                }
+            });
+
+            // Two passes, two subscribers, five events (Replace also raises Changed).
+            Assert.That(calls, Is.EqualTo(2 * 2 * 5 * Iterations));
+            Assert.That(bytes, Is.Zero);
+        }
+
+        [Test]
+        public void MissingOptionalReadsDoNotAllocateAStore() {
+            _entities[0].TryRead<Mood>(out _);
+            _entities[0].Capture().TryRead<Mood>(out _);
+            var entity = new Entity();
+            var target = new Entity().Capture();
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            var found = entity.TryRead<Mood>(out _) || target.TryRead<Mood>(out _);
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.That(found, Is.False);
+            Assert.That(bytes, Is.Zero);
+        }
+
+        [Test]
         public void QueryIntoAReusedBufferAllocatesNothing() {
             var bytes = AllocatedBy(() => {
                 for (var n = 0; n < Iterations; n++) _pool.QueryInto(_pool.Query().With<OtherComponent>(), _buffer);

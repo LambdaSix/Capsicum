@@ -69,7 +69,7 @@ namespace Capsicum {
             _sparse[index] = Count;
             Version++;
 
-            if (notify) Added?.Invoke(entity, component);
+            if (notify && Added is { } added) Notify(added, entity, component);
         }
 
         internal override void Remove(Entity entity, bool notify) {
@@ -93,7 +93,15 @@ namespace Capsicum {
             Count = last;
             Version++;
 
-            if (notify) Removed?.Invoke(entity, removed);
+            if (notify && Removed is { } handlers) Notify(handlers, entity, removed);
+        }
+
+        private static void Notify(ComponentEventHandler<T> handlers, Entity entity, T component) {
+            var original = entity.Handle;
+            foreach (var handler in Delegate.EnumerateInvocationList(handlers)) {
+                handler(entity, component);
+                entity.RequireCurrent(original);
+            }
         }
 
         internal T Replace(Entity entity, T component) {
@@ -106,7 +114,11 @@ namespace Capsicum {
             var position = _sparse[index] - 1;
             var previous = _dense[position];
             _dense[position] = component;
-            Replaced?.Invoke(entity, previous, component);
+            var original = entity.Handle;
+            foreach (var handler in Delegate.EnumerateInvocationList(Replaced)) {
+                handler(entity, previous, component);
+                entity.RequireCurrent(original);
+            }
             return previous;
         }
     }

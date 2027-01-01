@@ -44,6 +44,21 @@ public class SystemAccessCheckerTests {
         new SystemSchedule<Context<Entity>>([new Probe("probe", reads, writes, body)], checker: _checker).Run(new (_entity));
 
     [Test]
+    public void CheckedOperationsEnforceAccessEvenOnLiveMisses() {
+        var target = _entity.Capture();
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [], e => e.TryRead<Health>(out _)));
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [], e => target.TryRead<Health>(out _)));
+        _entity.Add(new Health(12));
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [], e => target.TryRead<Health>(out _)));
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [], e => target.TryGetComponent<FakeComponent>(out _)));
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [typeof(Health)], e => target.Ref<Health>()));
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([typeof(Health)], [], e => target.Ref<Health>()));
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([typeof(Health)], [], e => target.Dirty<Health>()));
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([typeof(Health)], [], e => target.Replace(new Health(1))));
+        RunChecked([typeof(Health)], [], e => Assert.That(target.TryRead<Health>(out var hp) && hp.Points == 12));
+    }
+
+    [Test]
     public void ADeclaredReadPassesAndAnUndeclaredOneThrows() {
         RunChecked([typeof(FakeComponent)], [], entity => entity.GetComponent<FakeComponent>());
 

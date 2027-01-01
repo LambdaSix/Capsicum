@@ -178,6 +178,117 @@ public class StructComponentTests {
         Assert.That(entity.Read<Health>().Points, Is.EqualTo(2), "only the declared update ran");
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Add_and_remove_stop_dispatch_when_the_entity_is_recycled(bool adding) {
+        var pool = new Pool();
+        var entity = pool.CreateEntity();
+        var target = entity.Capture();
+        var store = pool.StructComponents<Health>();
+        var seen = new List<int>();
+
+        void Recycle(Entity owner, in Health hp) {
+            if (hp.Points != 42) return;
+            pool.RecycleEntity(owner);
+            var replacement = pool.CreateEntity().Add(new Health(999));
+            Assert.That(replacement, Is.SameAs(entity));
+            Assert.That(replacement.Handle.Index, Is.EqualTo(target.Handle.Index));
+        }
+
+        void Record(Entity owner, in Health hp) => seen.Add(hp.Points);
+
+        if (adding) {
+            store.Added += Recycle;
+            store.Added += Record;
+            Assert.Throws<InvalidOperationException>(() => entity.Add(new Health(42)));
+        } else {
+            entity.Add(new Health(42));
+            store.Removed += Recycle;
+            store.Removed += Record;
+            Assert.Throws<InvalidOperationException>(() => entity.Remove<Health>());
+        }
+
+        Assert.That(target.IsAlive, Is.False);
+        Assert.That(entity.Read<Health>().Points, Is.EqualTo(999));
+        // The nested Add belongs to the replacement. The outer notification must stop.
+        Assert.That(seen, Is.EqualTo(adding ? new[] { 999 } : Array.Empty<int>()));
+    }
+
+    [Test]
+    public void Release_delivers_the_removed_value_to_each_subscriber_before_retiring_the_slot() {
+        var pool = new Pool();
+        var owner = pool.CreateEntity().Add(new Health(42));
+        var target = owner.Capture();
+        var seen = new List<int>();
+        var store = pool.StructComponents<Health>();
+        void Record(Entity entity, in Health hp) {
+            Assert.That(entity.Capture(), Is.EqualTo(target));
+            Assert.That(entity.HasComponent<Health>(), Is.False);
+            seen.Add(hp.Points);
+        }
+        store.Removed += Record;
+        store.Removed += Record;
+
+        pool.RecycleEntity(owner, notifyComponents: true);
+
+        Assert.That(seen, Is.EqualTo(new[] { 42, 42 }));
+        Assert.That(target.IsAlive, Is.False);
+    }
+
+    [TestCase(null)]
+    [TestCase(nameof(Health.Points))]
+    public void Dirty_keeps_the_payload_when_a_subscriber_compacts_the_store(string? field) {
+        var pool = new Pool();
+        var earlier = pool.CreateEntity().Add(new Health(7));
+        var owner = pool.CreateEntity().Add(new Health(42));
+        var target = owner.Capture();
+        var store = pool.StructComponents<Health>();
+        var seen = new List<(int, string?)>();
+        store.Changed += (Entity e, in Health hp, string? name) => earlier.Remove<Health>();
+        store.Changed += (Entity e, in Health hp, string? name) => seen.Add((hp.Points, name));
+
+        if (field == null) target.Dirty<Health>();
+        else owner.DirtyField<Health>(field);
+
+        Assert.That(target.Read<Health>().Points, Is.EqualTo(42));
+        Assert.That(seen, Is.EqualTo(new[] { (42, field) }));
+    }
+
+    [Test]
+    public void Added_snapshots_an_input_borrowed_from_another_entity() {
+        var pool = new Pool();
+        var source = pool.CreateEntity().Add(new Health(42));
+        var store = pool.StructComponents<Health>();
+        var seen = 0;
+        store.Added += (Entity e, in Health hp) => source.Ref<Health>().Points = 7;
+        store.Added += (Entity e, in Health hp) => seen = hp.Points;
+
+        var owner = pool.CreateEntity().Add(in source.Read<Health>());
+
+        Assert.That(owner.Read<Health>().Points, Is.EqualTo(42));
+        Assert.That(seen, Is.EqualTo(42));
+    }
+
+    [Test]
+    public void Replaced_and_Changed_share_a_snapshot_even_if_the_input_slot_is_removed() {
+        var pool = new Pool();
+        var target = pool.CreateEntity().Add(new Health(7)).Capture();
+        var source = pool.CreateEntity().Add(new Health(42));
+        var store = pool.StructComponents<Health>();
+        var seen = new List<int>();
+        store.Replaced += (Entity e, in Health old, in Health current) => source.Remove<Health>();
+        store.Replaced += (Entity e, in Health old, in Health current) => {
+            seen.Add(old.Points);
+            seen.Add(current.Points);
+        };
+        store.Changed += (Entity e, in Health hp, string? field) => seen.Add(hp.Points);
+
+        target.Replace(in source.Read<Health>());
+
+        Assert.That(target.Read<Health>().Points, Is.EqualTo(42));
+        Assert.That(seen, Is.EqualTo(new[] { 7, 42, 42 }));
+    }
+
     private sealed class Body(Type[] reads, Type[] writes, Action body) : ISystem<ValueContext<int>> {
         public SystemDeclaration Declaration { get; } = SystemDeclaration.Create("body", reads, writes);
 

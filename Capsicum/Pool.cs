@@ -15,7 +15,10 @@ namespace Capsicum {
     /// <see cref="EntityHandle"/> never resolves to the new occupant. An <see cref="Entity"/> object released by
     /// <see cref="RemoveEntity"/> or <see cref="Entity.Destroy"/> is never reused; one released by
     /// <see cref="RecycleEntity"/> is handed out again, first-in first-out, by a later <c>CreateEntity</c>.
-    /// A pool is not thread-safe.
+    /// A pool is not thread-safe. Removing callbacks may change other entities. Recursive release or structural
+    /// changes to the departing entity throw InvalidOperationException. If a callback interrupts teardown before
+    /// the slot is freed, the entity remains live for retry; components already removed stay removed.
+    /// Creation throws InvalidOperationException if a callback releases the new entity before it can be returned.
     /// </remarks>
     public sealed class Pool : IEnumerable<Entity> {
         private const int MinimumSlotCapacity = 4;
@@ -88,11 +91,13 @@ namespace Capsicum {
         public Entity CreateEntity(IEnumerable<IComponent> components, bool addToPool = true) {
             ArgumentNullException.ThrowIfNull(components);
             var entity = CreateEntity(false);
+            var original = entity.Handle;
             foreach (var component in components) {
-                AddUntyped(entity, component, notify: false);
+                AddUntyped(entity.RequireCurrent(original), component, notify: false);
             }
 
-            if (addToPool) List(entity.Handle.Index);
+            entity.RequireCurrent(original);
+            if (addToPool) List(original.Index);
             return entity;
         }
 
@@ -100,9 +105,11 @@ namespace Capsicum {
         public Entity CreateEntity(IEntityAspect aspect, bool addToPool = true) {
             ArgumentNullException.ThrowIfNull(aspect);
             var entity = CreateEntity(false);
+            var original = entity.Handle;
             aspect.Setup(entity);
 
-            if (addToPool) List(entity.Handle.Index);
+            entity.RequireCurrent(original);
+            if (addToPool) List(original.Index);
             return entity;
         }
 
@@ -114,9 +121,7 @@ namespace Capsicum {
             if (!HasEntity(entity))
                 throw new EntityNotInPoolException(entity, "Could not remove entity");
 
-            EntityRemoving?.Invoke(entity);
-            OnEntityRemoving?.Invoke(this, new PoolChanged(this, entity));
-            Release(entity, notifyComponents);
+            Release(entity, notifyComponents, raiseRemoving: true);
             OnEntityRemoved?.Invoke(this, new PoolChanged(this, entity));
         }
 
@@ -140,7 +145,7 @@ namespace Capsicum {
         /// <summary>Release every entity this pool enumerates.</summary>
         public void RemoveAllEntities() {
             for (var index = 1; index < _nextIndex; index++) {
-                if (_listed[index]) RemoveEntity(_slots[index]);
+                if (_listed[index] && !_slots[index].IsReleasing) RemoveEntity(_slots[index]);
             }
         }
 
@@ -231,6 +236,16 @@ namespace Capsicum {
             buffer.Sort(ByHandleIndex);
         }
 
+        /// <summary>Collect checked matches in ascending slot order for use across callbacks. Reuses the supplied buffer.</summary>
+        public void QueryRefsInto(Query query, List<EntityRef> buffer) {
+            ArgumentNullException.ThrowIfNull(buffer);
+            if (query.Pool != this) throw new ArgumentException("The query belongs to another pool.", nameof(query));
+
+            buffer.Clear();
+            foreach (var entity in query) buffer.Add(entity.Capture());
+            buffer.Sort(static (left, right) => left.Handle.Index.CompareTo(right.Handle.Index));
+        }
+
         /// <summary>Returns an allocation-free enumerator over the enumerated entities in handle index order.</summary>
         public Enumerator GetEnumerator() => new Enumerator(this);
 
@@ -251,12 +266,33 @@ namespace Capsicum {
             SlotVersion++;
             if (addToPool) List(index);
 
-            OnEntityCreated?.Invoke(this, new PoolChanged(this, entity));
+            if (OnEntityCreated is not { } created) return;
+            var original = entity.Handle;
+            var args = new PoolChanged(this, entity);
+            foreach (var handler in Delegate.EnumerateInvocationList(created)) {
+                handler(this, args);
+                entity.RequireCurrent(original);
+            }
         }
 
-        internal void Release(Entity entity, bool notifyComponents) {
+        internal void Release(Entity entity, bool notifyComponents, bool raiseRemoving = false) {
             if (!entity.IsEnabled || entity.Pool != this) return;
+            entity.ThrowIfReleasing();
+            entity.IsReleasing = true;
+            try {
+                if (raiseRemoving) {
+                    EntityRemoving?.Invoke(entity);
+                    OnEntityRemoving?.Invoke(this, new PoolChanged(this, entity));
+                }
+                ReleaseSlot(entity, notifyComponents);
+            }
+            finally {
+                // If a subscriber throws, the still-live slot can be released again.
+                entity.IsReleasing = false;
+            }
+        }
 
+        private void ReleaseSlot(Entity entity, bool notifyComponents) {
             var index = entity.Handle.Index;
             var stores = _stores;
             CheckWriteOfEach(stores, index);
@@ -275,6 +311,16 @@ namespace Capsicum {
             _freeIndices.Enqueue(index);
             SlotVersion++;
             entity.IsEnabled = false;
+        }
+
+        internal bool TryRead<T>(int index, out T value) where T : struct, IComponent {
+            var id = ComponentType<T>.Id;
+            AccessChecker?.Read(id);
+            var stores = _stores;
+            if (id < stores.Length && stores[id] is StructComponentStore<T> store)
+                return store.TryRead(index, out value);
+            value = default;
+            return false;
         }
 
         internal T Get<T>(int index) where T : class, IComponent {
@@ -307,6 +353,7 @@ namespace Capsicum {
         }
 
         internal void AddUntyped(Entity entity, IComponent component, bool notify) {
+            entity.ThrowIfReleasing();
             ArgumentNullException.ThrowIfNull(component);
             var type = component.GetType();
             var id = ComponentType.IdOf(type);
