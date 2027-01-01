@@ -1,7 +1,9 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using Capsicum.Exceptions;
 using Capsicum.Interfaces;
+using Capsicum.Systems;
 
 namespace Capsicum {
     /// <summary>
@@ -13,6 +15,8 @@ namespace Capsicum {
     /// may inspect the entity but cannot release it again or change its component structure. Fluent operations
     /// throw InvalidOperationException if a callback releases their target.
     /// </remarks>
+    [DebuggerDisplay("{DebuggerDisplay,nq}")]
+    [DebuggerTypeProxy(typeof(Entity.DebugView))]
     public readonly record struct Entity {
         /// <summary>Creates a live entity in a private pool. Array elements and default(Entity) remain invalid.</summary>
         public Entity() => this = new Pool(capacity: 1).CreateEntity();
@@ -256,5 +260,34 @@ namespace Capsicum {
 
         /// <inheritdoc />
         public override string ToString() => $"Entity_{Handle}";
+
+        private string DebuggerDisplay {
+            get {
+                var state = Pool switch {
+                    null => "default",
+                    var pool when pool.HasEntity(this) => "live listed",
+                    _ => IsEnabled ? "live unlisted" : "stale"
+                };
+                return $"Entity (slot {Handle.Index}, generation {Handle.Generation}, {state})";
+            }
+        }
+
+        private sealed class DebugView(Entity entity) {
+            public Pool Pool => entity.Pool;
+            public EntityHandle Handle => entity.Handle;
+
+            public object Components {
+                get {
+                    if (!entity.IsEnabled) return Array.Empty<IComponent>();
+
+                    try {
+                        return entity.GetComponents();
+                    }
+                    catch (UndeclaredAccessException) {
+                        return "Components unavailable (restricted access)";
+                    }
+                }
+            }
+        }
     }
 }
