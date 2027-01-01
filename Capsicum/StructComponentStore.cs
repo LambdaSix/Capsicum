@@ -93,6 +93,14 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
     }
 
     internal override void Remove(Entity entity, bool notify) {
+        var removed = RemoveDense(entity);
+        foreach (var observer in _observers) observer.Removed(entity, removed);
+        if (notify && Removed is { } handlers) Notify(handlers, entity, removed);
+    }
+
+    internal override void RollbackCreation(Entity entity) => RemoveDense(entity);
+
+    private T RemoveDense(Entity entity) {
         var index = entity.Handle.Index;
         if (!Has(index)) throw new ComponentNotRegisteredException(entity, $"Component type '{typeof(T).Name}' is not registered");
 
@@ -109,9 +117,7 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
         _sparse[index] = 0;
         Count = last;
         Version++;
-
-        foreach (var observer in _observers) observer.Removed(entity, removed);
-        if (notify && Removed is { } handlers) Notify(handlers, entity, removed);
+        return removed;
     }
 
     // Take the payload by value: an in argument can point into storage that a subscriber moves or edits.

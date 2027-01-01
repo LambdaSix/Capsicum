@@ -94,6 +94,32 @@ public class SystemAccessCheckerTests {
     }
 
     [Test]
+    public void Denied_component_write_aborts_creation_and_cleans_up_earlier_writes() {
+        Entity partial = default;
+        _pool.OnEntityCreated += (_, args) => partial = args.Entity;
+        Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [typeof(OtherComponent)], _ =>
+            _pool.CreateEntity(new IComponent[] { new OtherComponent(), new FakeComponent() })));
+        Assert.That(partial.Handle.IsValid);
+        Assert.That(partial.IsEnabled, Is.False);
+        Assert.That(_pool.Components<OtherComponent>().Count, Is.Zero);
+        Assert.That(_pool.Components<FakeComponent>().Count, Is.EqualTo(1));
+    }
+
+    [Test]
+    public void Failed_creation_preserves_the_error_after_a_nested_system_wrote_its_component() {
+        var failure = new ApplicationException();
+        Entity partial = default;
+        _pool.OnEntityCreated += (_, args) => {
+            partial = args.Entity;
+            RunChecked([], [typeof(OtherComponent)], _ => partial.AddComponent(new OtherComponent()));
+            throw failure;
+        };
+        Assert.That(Assert.Throws<ApplicationException>(() => RunChecked([], [], _ => _pool.CreateEntity())), Is.SameAs(failure));
+        Assert.That(partial.IsEnabled, Is.False);
+        Assert.That(_pool.Components<OtherComponent>().Count, Is.Zero);
+    }
+
+    [Test]
     public void ReleasingAnEntityWritesEachComponentItHeld() {
         _entity.AddComponent(new OtherComponent());
 

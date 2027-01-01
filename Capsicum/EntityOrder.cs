@@ -88,8 +88,15 @@ public sealed class EntityOrder {
         Version++;
     }
 
-    internal void Remove(int index, long key) {
-        var position = Find(index, key);
+    internal void Remove(int index, long key) => RemoveAt(Find(index, key));
+
+    internal void RollbackCreation(int index) {
+        // The key getter itself may have thrown before Insert. Never call it during cleanup.
+        var position = Array.IndexOf(_indices, index, 0, _count);
+        if (position >= 0) RemoveAt(position);
+    }
+
+    private void RemoveAt(int position) {
         Array.Copy(_indices, position + 1, _indices, position, _count - position - 1);
         Array.Copy(_keys, position + 1, _keys, position, _count - position - 1);
         _count--;
