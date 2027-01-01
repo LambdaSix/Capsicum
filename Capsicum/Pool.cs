@@ -231,6 +231,16 @@ namespace Capsicum {
             buffer.Sort(ByHandleIndex);
         }
 
+        /// <summary>Collect checked matches in ascending slot order for use across callbacks. Reuses the supplied buffer.</summary>
+        public void QueryRefsInto(Query query, List<EntityRef> buffer) {
+            ArgumentNullException.ThrowIfNull(buffer);
+            if (query.Pool != this) throw new ArgumentException("The query belongs to another pool.", nameof(query));
+
+            buffer.Clear();
+            foreach (var entity in query) buffer.Add(entity.Capture());
+            buffer.Sort(static (left, right) => left.Handle.Index.CompareTo(right.Handle.Index));
+        }
+
         /// <summary>Returns an allocation-free enumerator over the enumerated entities in handle index order.</summary>
         public Enumerator GetEnumerator() => new Enumerator(this);
 
@@ -275,6 +285,16 @@ namespace Capsicum {
             _freeIndices.Enqueue(index);
             SlotVersion++;
             entity.IsEnabled = false;
+        }
+
+        internal bool TryRead<T>(int index, out T value) where T : struct, IComponent {
+            var id = ComponentType<T>.Id;
+            AccessChecker?.Read(id);
+            var stores = _stores;
+            if (id < stores.Length && stores[id] is StructComponentStore<T> store)
+                return store.TryRead(index, out value);
+            value = default;
+            return false;
         }
 
         internal T Get<T>(int index) where T : class, IComponent {

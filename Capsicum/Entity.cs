@@ -34,6 +34,16 @@ namespace Capsicum {
         /// <summary>This entity's slot and generation in <see cref="Pool"/>.</summary>
         public EntityHandle Handle { get; internal set; }
 
+        /// <summary>Capture this identity before retaining it or invoking callbacks. A released entity yields default.</summary>
+        public EntityRef Capture() => IsEnabled ? new EntityRef(this) : default;
+
+        /// <summary>Shallow-copy a struct component. Returns false and default if absent or released.</summary>
+        public bool TryRead<T>(out T value) where T : struct, IComponent {
+            if (IsEnabled) return Pool.TryRead(Handle.Index, out value);
+            value = default;
+            return false;
+        }
+
         internal int CreationIndex => Handle.Index;
 
         /// <summary>

@@ -49,6 +49,17 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
 
     internal override void AddUntyped(Entity entity, IComponent component, bool notify) => Add(entity, (T)component, notify);
 
+    internal bool TryRead(int index, out T value) {
+        var sparse = _sparse;
+        var position = (uint)index < (uint)sparse.Length ? sparse[index] : 0;
+        if (position == 0) {
+            value = default;
+            return false;
+        }
+        value = _dense[position - 1];
+        return true;
+    }
+
     internal ref T Ref(int index) {
         var sparse = _sparse;
         if ((uint)index >= (uint)sparse.Length || sparse[index] == 0) throw new KeyNotFoundException($"No component of type '{typeof(T).Name}' at slot {index}.");
@@ -107,13 +118,26 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
         foreach (var observer in _observers) observer.Validate(previous, component, adding: false);
         slot = component;
         foreach (var observer in _observers) observer.Replaced(entity, previous, component);
-        Replaced?.Invoke(entity, previous, component);
-        Changed?.Invoke(entity, component, null);
+        if (Replaced == null && Changed == null) return;
+
+        // A subscriber may recycle the very object being dispatched, even between Replaced and Changed.
+        var target = entity.Capture();
+        foreach (var handler in Delegate.EnumerateInvocationList(Replaced)) {
+            handler(entity, previous, component);
+            if (!target.IsAlive) return;
+        }
+        NotifyChanged(target, entity, component, null);
     }
 
     internal void Dirty(Entity entity, string? field) {
-        ref var slot = ref Ref(entity.Handle.Index);
-        Changed?.Invoke(entity, slot, field);
+        if (Changed != null) NotifyChanged(entity.Capture(), entity, Ref(entity.Handle.Index), field);
+    }
+
+    private void NotifyChanged(EntityRef target, Entity entity, in T component, string? field) {
+        foreach (var handler in Delegate.EnumerateInvocationList(Changed)) {
+            handler(entity, component, field);
+            if (!target.IsAlive) return;
+        }
     }
 }
 
