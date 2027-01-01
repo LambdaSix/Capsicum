@@ -220,8 +220,20 @@ namespace Capsicum {
         /// Clears <paramref name="buffer"/> and fills it with the query's matches in ascending handle index, which
         /// does not depend on store history. Reuse the buffer to keep this allocation-free.
         /// </summary>
-        public void QueryInto(Query query, List<Entity> buffer) {
+        public void QueryInto(Query query, List<Entity> buffer) => QueryInto(query, buffer, ByHandleIndex);
+
+        /// <summary>
+        /// Clears <paramref name="buffer"/>, collects the matches and sorts them in place using
+        /// <paramref name="comparison"/>. Reuse the comparison and a sufficiently large buffer to avoid allocations.
+        /// </summary>
+        /// <remarks>
+        /// For deterministic results supply a total order with a tie-breaker. Equal items may be reordered.
+        /// The comparison must not modify the buffer or make structural changes to the pool.
+        /// Collected entities can become stale if released or recycled.
+        /// </remarks>
+        public void QueryInto(Query query, List<Entity> buffer, Comparison<Entity> comparison) {
             ArgumentNullException.ThrowIfNull(buffer);
+            ArgumentNullException.ThrowIfNull(comparison);
             if (query.Pool != this) throw new ArgumentException("The query belongs to another pool.", nameof(query));
 
             buffer.Clear();
@@ -229,7 +241,7 @@ namespace Capsicum {
                 buffer.Add(entity);
             }
 
-            buffer.Sort(ByHandleIndex);
+            buffer.Sort(comparison);
         }
 
         /// <summary>Returns an allocation-free enumerator over the enumerated entities in handle index order.</summary>

@@ -9,7 +9,7 @@ namespace Capsicum {
     /// </summary>
     /// <remarks>
     /// Enumeration walks the smallest <c>With</c> store, or every slot when there is none, so order follows storage
-    /// history; use <see cref="Pool.QueryInto"/> for a stable order. Adding or removing a component type the query
+    /// history; use <see cref="Pool.QueryInto(Query, System.Collections.Generic.List{Entity})"/> for a stable order. Adding or removing a component type the query
     /// names, or creating or releasing entities in a query with no <c>With</c> clause, invalidates the enumerator.
     /// </remarks>
     public struct Query {

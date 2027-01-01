@@ -200,6 +200,22 @@ namespace Capsicum.Test {
             Assert.That(bytes, Is.Zero);
         }
 
+        [TestCase(64)]
+        [TestCase(1024)]
+        public void QueryIntoWithCachedComparisonAllocatesNothing(int count) {
+            var pool = new Pool();
+            for (var i = 0; i < count; i++) pool.CreateEntity(new IComponent[] {new FakeComponent()});
+            var buffer = new List<Entity>(count);
+            Comparison<Entity> descending = static (left, right) => right.Handle.Index.CompareTo(left.Handle.Index);
+
+            var bytes = AllocatedBy(() => {
+                for (var n = 0; n < Iterations; n++) pool.QueryInto(pool.Query().With<FakeComponent>(), buffer, descending);
+            });
+
+            Assert.That(buffer, Has.Count.EqualTo(count));
+            Assert.That(bytes, Is.Zero);
+        }
+
         [Test]
         public void QueryIntoAReusedBufferAllocatesNothing() {
             var bytes = AllocatedBy(() => {
