@@ -143,14 +143,14 @@ namespace Capsicum.Test {
 
         [Test]
         public void CheckedCollectionReadsAndNotificationsAllocateNothingOnceWarm() {
-            var buffer = new List<EntityRef>(EntityCount);
+            var buffer = new List<Entity>(EntityCount);
             foreach (var entity in _entities) entity.Add(new Health(1));
             var changes = 0;
             _pool.StructComponents<Health>().Changed += (Entity e, in Health value, string field) => changes++;
 
             var bytes = AllocatedBy(() => {
                 for (var n = 0; n < Iterations; n++) {
-                    _pool.QueryRefsInto(_pool.Query().With<FakeComponent>(), buffer);
+                    _pool.QueryInto(_pool.Query().With<FakeComponent>(), buffer);
                     foreach (var target in buffer) {
                         if (!target.TryRead<Health>(out var hp)) continue;
                         target.Ref<Health>().Points = hp.Points + 1;
@@ -192,11 +192,9 @@ namespace Capsicum.Test {
         [Test]
         public void MissingOptionalReadsDoNotAllocateAStore() {
             _entities[0].TryRead<Mood>(out _);
-            _entities[0].Capture().TryRead<Mood>(out _);
             var entity = new Entity();
-            var target = new Entity().Capture();
             var before = GC.GetAllocatedBytesForCurrentThread();
-            var found = entity.TryRead<Mood>(out _) || target.TryRead<Mood>(out _);
+            var found = entity.TryRead<Mood>(out _);
             var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             Assert.That(found, Is.False);
             Assert.That(bytes, Is.Zero);
@@ -348,6 +346,17 @@ namespace Capsicum.Test {
 
             Assert.That(pool.OrderBy<Serial>().Count, Is.EqualTo(EntityCount));
             Assert.That(bytes, Is.EqualTo(0));
+        }
+
+        [Test]
+        public void FillingAPresizedPoolAllocatesNoEntityObjects() {
+            var pool = new Pool(EntityCount + 1);
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            for (var i = 0; i < EntityCount; i++) pool.CreateEntity();
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+
+            Assert.That(pool.Count, Is.EqualTo(EntityCount));
+            Assert.That(bytes, Is.Zero);
         }
 
         [Test]

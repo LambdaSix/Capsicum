@@ -30,7 +30,7 @@ public class SystemAccessCheckerTests {
     }
 
     private Pool _pool = null!;
-    private Entity _entity = null!;
+    private Entity _entity;
     private SystemAccessChecker _checker = null!;
 
     [SetUp]
@@ -45,7 +45,7 @@ public class SystemAccessCheckerTests {
 
     [Test]
     public void CheckedOperationsEnforceAccessEvenOnLiveMisses() {
-        var target = _entity.Capture();
+        var target = _entity;
         Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [], e => e.TryRead<Health>(out _)));
         Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [], e => target.TryRead<Health>(out _)));
         _entity.Add(new Health(12));

@@ -178,12 +178,12 @@ A missing struct starts from default. A missing class patch or missing write thr
 `ComponentNotRegisteredException`. An invalid position throws `ArgumentOutOfRangeException`.
 Unsaved payload operations throw `NotSupportedException`. Has returns false on released entities,
 Remove skips absent components, and saved I/O on released entities throws `InvalidOperationException`.
-Discard entity references on recycling.
+Keep pool-bound `Entity` values out of saved data. Translate `EntityHandle` through the reference context.
 
-Restore captures the pool and generational handle before decoding a component or field.
+Restore takes the original entity by value before decoding a component or field.
 Immediately before attachment it checks that the original handle is still live.
 If decoding returns after releasing the target, restore throws `InvalidOperationException`.
-This also applies when the pool reuses the slot or the same Entity object.
+This also applies when the pool has already reused the slot.
 Restore never attaches to that replacement or raises attachment events on it.
 It cannot undo changes made by a decoder, including entity release and notifications.
 

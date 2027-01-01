@@ -183,15 +183,16 @@ public class StructComponentTests {
     public void Add_and_remove_stop_dispatch_when_the_entity_is_recycled(bool adding) {
         var pool = new Pool();
         var entity = pool.CreateEntity();
-        var target = entity.Capture();
+        var target = entity;
         var store = pool.StructComponents<Health>();
         var seen = new List<int>();
 
+        Entity replacement = default;
         void Recycle(Entity owner, in Health hp) {
             if (hp.Points != 42) return;
             pool.RecycleEntity(owner);
-            var replacement = pool.CreateEntity().Add(new Health(999));
-            Assert.That(replacement, Is.SameAs(entity));
+            replacement = pool.CreateEntity().Add(new Health(999));
+            Assert.That(replacement.Handle.Generation, Is.Not.EqualTo(entity.Handle.Generation));
             Assert.That(replacement.Handle.Index, Is.EqualTo(target.Handle.Index));
         }
 
@@ -208,8 +209,8 @@ public class StructComponentTests {
             Assert.Throws<InvalidOperationException>(() => entity.Remove<Health>());
         }
 
-        Assert.That(target.IsAlive, Is.False);
-        Assert.That(entity.Read<Health>().Points, Is.EqualTo(999));
+        Assert.That(target.IsEnabled, Is.False);
+        Assert.That(replacement.Read<Health>().Points, Is.EqualTo(999));
         // The nested Add belongs to the replacement. The outer notification must stop.
         Assert.That(seen, Is.EqualTo(adding ? new[] { 999 } : Array.Empty<int>()));
     }
@@ -218,11 +219,11 @@ public class StructComponentTests {
     public void Release_delivers_the_removed_value_to_each_subscriber_before_retiring_the_slot() {
         var pool = new Pool();
         var owner = pool.CreateEntity().Add(new Health(42));
-        var target = owner.Capture();
+        var target = owner;
         var seen = new List<int>();
         var store = pool.StructComponents<Health>();
         void Record(Entity entity, in Health hp) {
-            Assert.That(entity.Capture(), Is.EqualTo(target));
+            Assert.That(entity, Is.EqualTo(target));
             Assert.That(entity.HasComponent<Health>(), Is.False);
             seen.Add(hp.Points);
         }
@@ -232,7 +233,7 @@ public class StructComponentTests {
         pool.RecycleEntity(owner, notifyComponents: true);
 
         Assert.That(seen, Is.EqualTo(new[] { 42, 42 }));
-        Assert.That(target.IsAlive, Is.False);
+        Assert.That(target.IsEnabled, Is.False);
     }
 
     [TestCase(null)]
@@ -241,7 +242,7 @@ public class StructComponentTests {
         var pool = new Pool();
         var earlier = pool.CreateEntity().Add(new Health(7));
         var owner = pool.CreateEntity().Add(new Health(42));
-        var target = owner.Capture();
+        var target = owner;
         var store = pool.StructComponents<Health>();
         var seen = new List<(int, string?)>();
         store.Changed += (Entity e, in Health hp, string? name) => earlier.Remove<Health>();
@@ -272,7 +273,7 @@ public class StructComponentTests {
     [Test]
     public void Replaced_and_Changed_share_a_snapshot_even_if_the_input_slot_is_removed() {
         var pool = new Pool();
-        var target = pool.CreateEntity().Add(new Health(7)).Capture();
+        var target = pool.CreateEntity().Add(new Health(7));
         var source = pool.CreateEntity().Add(new Health(42));
         var store = pool.StructComponents<Health>();
         var seen = new List<int>();

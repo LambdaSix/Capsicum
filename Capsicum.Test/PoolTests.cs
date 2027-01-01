@@ -15,8 +15,8 @@ namespace Capsicum.Test {
             var entity1 = pool.CreateEntity();
 
             Assert.That(pool.Count, Is.EqualTo(2));
-            Assert.That(entity0, Is.Not.Null);
-            Assert.That(entity1, Is.Not.Null);
+            Assert.That(entity0.IsEnabled, Is.True);
+            Assert.That(entity1.IsEnabled, Is.True);
         }
         
         // Test that entities can be removed from the pool
@@ -27,14 +27,14 @@ namespace Capsicum.Test {
             var entity1 = pool.CreateEntity(new[] { new FakeComponent() });
 
             Assert.That(pool.Count, Is.EqualTo(2));
-            Assert.That(entity0, Is.Not.Null);
-            Assert.That(entity1, Is.Not.Null);
+            Assert.That(entity0.IsEnabled, Is.True);
+            Assert.That(entity1.IsEnabled, Is.True);
 
             pool.RemoveEntity(entity0);
 
             Assert.That(pool.Count, Is.EqualTo(1));
-            Assert.That(entity0, Is.Not.Null); // The entity should be released from the pool and reset, not free()'ed
-            Assert.That(entity1, Is.Not.Null);
+            Assert.That(entity0.IsEnabled, Is.False);
+            Assert.That(entity1.IsEnabled, Is.True);
 
             entity0.TryGetComponent<FakeComponent>(out var component);
             Assert.That(component, Is.Null); // But it's components should be released
@@ -49,7 +49,7 @@ namespace Capsicum.Test {
             var order = new List<string>();
             pool.OnEntityRemoving += (sender, changed) => order.Add("removing");
             pool.Components<FakeComponent>().Removed += (entity, removed) => {
-                Assert.That(entity, Is.SameAs(entity0));
+                Assert.That(entity, Is.EqualTo(entity0));
                 Assert.That(removed, Is.SameAs(component));
                 order.Add("component");
             };

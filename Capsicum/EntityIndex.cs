@@ -1,7 +1,6 @@
 #nullable enable
 using System;
 using System.Collections.Generic;
-using System.Diagnostics.CodeAnalysis;
 
 namespace Capsicum;
 
@@ -9,8 +8,6 @@ namespace Capsicum;
 /// <remarks>
 /// Releasing an entity leaves its keys registered until <see cref="Remove"/> or <see cref="Clear"/>.
 /// A stale registration still reserves its key but never resolves to a new occupant of the slot.
-/// Use live entity references only within their lifetime. After <see cref="Pool.RecycleEntity"/> the same
-/// object can represent a new entity, and registering it then records the new handle.
 /// The caller coordinates access with the pool. No operation manages entity lifetime.
 /// </remarks>
 public sealed class EntityIndex<TKey> where TKey : notnull {
@@ -52,9 +49,9 @@ public sealed class EntityIndex<TKey> where TKey : notnull {
     /// <summary>Returns the handle stored for this key, even if the entity has been released.</summary>
     public bool TryGetHandle(TKey key, out EntityHandle handle) => _handles.TryGetValue(key, out handle);
 
-    /// <summary>Resolves the registered handle, returning false and a null entity for a missing key or released entity.</summary>
-    public bool TryGet(TKey key, [NotNullWhen(true)] out Entity? entity) {
-        entity = null;
+    /// <summary>Resolves the registered handle, returning false and the default entity for a missing key or released entity.</summary>
+    public bool TryGet(TKey key, out Entity entity) {
+        entity = default;
         return TryGetHandle(key, out var handle) && _pool.TryGetEntity(handle, out entity);
     }
 
@@ -65,7 +62,6 @@ public sealed class EntityIndex<TKey> where TKey : notnull {
     public void Clear() => _handles.Clear();
 
     private EntityHandle LiveHandle(Entity entity) {
-        ArgumentNullException.ThrowIfNull(entity);
         if (entity.Pool != _pool || !_pool.IsAlive(entity.Handle))
             throw new ArgumentException("The entity must be alive in this index's pool.", nameof(entity));
         return entity.Handle;

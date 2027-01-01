@@ -5,39 +5,31 @@ using Capsicum.Interfaces;
 
 namespace Capsicum {
     /// <summary>
-    /// A live slot in a <see cref="Pool"/>. Its components are held by the pool's per-type stores, so every
-    /// lookup is an O(1) array read that allocates nothing.
+    /// The identity of one generation of a slot in its issuing pool. Copies stay bound to that generation.
     /// </summary>
     /// <remarks>
-    /// Lookups match the exact component type a component was added as at runtime, not base types or interfaces.
-    /// Once released, the entity reports no components and refuses new ones, and its slot goes to a later entity under
-    /// the next generation. After <see cref="Pool.RemoveEntity"/> or <see cref="Destroy"/> the object stays released
-    /// for good. After <see cref="Pool.RecycleEntity"/> a later entity may reuse the object itself, and a reference kept
-    /// from before cannot tell; compare a kept <see cref="Handle"/> with <see cref="Pool.IsAlive"/> instead.
-    /// During release, callbacks may inspect this entity but cannot release it again or change its component structure.
-    /// Fluent methods throw InvalidOperationException if a callback releases their target, even if the caller ignores the return value.
+    /// The default value is invalid. A retained value keeps the pool alive, but does not keep a component
+    /// reference valid. Reacquire references after structural changes or callbacks. During release, callbacks
+    /// may inspect the entity but cannot release it again or change its component structure. Fluent operations
+    /// throw InvalidOperationException if a callback releases their target.
     /// </remarks>
-    public sealed class Entity {
-        /// <summary>Creates an entity in a private pool of its own.</summary>
-        public Entity() : this(new Pool(capacity: 1)) {
-            Pool.Attach(this, addToPool: true);
-        }
+    public readonly record struct Entity {
+        /// <summary>Creates a live entity in a private pool. Array elements and default(Entity) remain invalid.</summary>
+        public Entity() => this = new Pool(capacity: 1).CreateEntity();
 
-        internal Entity(Pool pool) {
+        internal Entity(Pool pool, EntityHandle handle) {
             Pool = pool;
+            Handle = handle;
         }
 
-        /// <summary>True until the entity is released.</summary>
-        public bool IsEnabled { get; internal set; }
+        /// <summary>True until this generation is released, including while live but unlisted.</summary>
+        public bool IsEnabled => Pool != null && Pool.IsAlive(Handle);
 
-        /// <summary>The pool that owns this entity's storage.</summary>
+        /// <summary>The issuing pool, or null for the default value.</summary>
         public Pool Pool { get; }
 
-        /// <summary>This entity's slot and generation in <see cref="Pool"/>.</summary>
-        public EntityHandle Handle { get; internal set; }
-
-        /// <summary>Capture this identity before retaining it or invoking callbacks. A released entity yields default.</summary>
-        public EntityRef Capture() => IsEnabled ? new EntityRef(this) : default;
+        /// <summary>The original slot and generation, even after release.</summary>
+        public EntityHandle Handle { get; }
 
         /// <summary>Shallow-copy a struct component. Returns false and default if absent or released.</summary>
         public bool TryRead<T>(out T value) where T : struct, IComponent {
@@ -46,16 +38,14 @@ namespace Capsicum {
             return false;
         }
 
-        internal bool IsReleasing { get; set; }
-
         internal void ThrowIfReleasing() {
-            if (IsReleasing) throw new InvalidOperationException($"Entity_{Handle} is being released.");
+            if (IsEnabled && Pool.IsReleasing(Handle.Index))
+                throw new InvalidOperationException($"Entity_{Handle} is being released.");
         }
 
-        // A subscriber can release this object and even cause it to represent a different generation.
-        internal Entity RequireCurrent(EntityHandle original) {
-            if (!IsEnabled || Handle != original)
-                throw new InvalidOperationException($"Entity_{original} was released during a callback.");
+        // Fluent methods call this on a copy. A callback can overwrite the variable backing the struct receiver.
+        internal Entity RequireCurrent() {
+            if (!IsEnabled) throw new InvalidOperationException($"Entity_{Handle} has been released.");
             return this;
         }
 
@@ -109,9 +99,9 @@ namespace Capsicum {
         /// <returns>This entity for further chaining</returns>
         public Entity AddComponent<T>(T component) where T : class, IComponent {
             ThrowIfReleasing();
-            var original = Handle;
+            var original = this;
             ArgumentNullException.ThrowIfNull(component);
-            ThrowIfReleased();
+            RequireCurrent();
 
             if (component.GetType() == typeof(T)) {
                 Pool.CheckWrite<T>();
@@ -119,7 +109,7 @@ namespace Capsicum {
             }
             else Pool.AddUntyped(this, component, notify: true);
 
-            return RequireCurrent(original);
+            return original.RequireCurrent();
         }
 
         /// <summary>
@@ -129,15 +119,15 @@ namespace Capsicum {
         /// <returns>This entity for further chaining</returns>
         public Entity RemoveComponent<T>() where T : class, IComponent {
             ThrowIfReleasing();
-            var original = Handle;
-            Pool.CheckWrite<T>();
+            var original = this;
+            Pool?.CheckWrite<T>();
             if (!IsEnabled || !Pool.Contains<T>(Handle.Index)) {
                 throw new ComponentNotRegisteredException(this,
                     $"Component type '{typeof(T).Name}' is not registered");
             }
 
             Pool.Store<T>().Remove(this, notify: true);
-            return RequireCurrent(original);
+            return original.RequireCurrent();
         }
 
         /// <summary>Removes every component from this entity.</summary>
@@ -146,31 +136,31 @@ namespace Capsicum {
             if (!IsEnabled) return this;
 
             ThrowIfReleasing();
-            var original = Handle;
-            Pool.CheckWriteOfEach(Pool.Stores, original.Index);
+            var original = this;
+            Pool.CheckWriteOfEach(Pool.Stores, original.Handle.Index);
             foreach (var store in Pool.Stores) {
-                if (store == null || !store.Has(original.Index)) continue;
-                store.Remove(this, notify);
-                RequireCurrent(original);
+                if (store == null || !store.Has(original.Handle.Index)) continue;
+                store.Remove(original, notify);
+                original.RequireCurrent();
             }
 
-            return this;
+            return original;
         }
 
         /// <summary>Swaps the entity's <typeparamref name="T"/> for <paramref name="newComponentInstance"/>.</summary>
         /// <exception cref="ComponentNotRegisteredException">The entity has no <typeparamref name="T"/>.</exception>
         public Entity ReplaceComponent<T>(T newComponentInstance) where T : class, IComponent {
             ThrowIfReleasing();
-            var original = Handle;
+            var original = this;
             ArgumentNullException.ThrowIfNull(newComponentInstance);
-            Pool.CheckWrite<T>();
+            Pool?.CheckWrite<T>();
             if (!IsEnabled || !Pool.Contains<T>(Handle.Index)) {
                 throw new ComponentNotRegisteredException(this,
                     $"Component '{typeof(T).Name}' is not registered");
             }
 
             Pool.Store<T>().Replace(this, newComponentInstance);
-            return RequireCurrent(original);
+            return original.RequireCurrent();
         }
 
         /// <summary>Adds the struct component <paramref name="component"/>, stored inline in its store.</summary>
@@ -180,11 +170,11 @@ namespace Capsicum {
         /// <returns>This entity for further chaining</returns>
         public Entity Add<T>(in T component) where T : struct, IComponent {
             ThrowIfReleasing();
-            var original = Handle;
-            ThrowIfReleased();
+            var original = this;
+            RequireCurrent();
             Pool.CheckWrite<T>();
             Pool.StructStore<T>().Add(this, component, notify: true);
-            return RequireCurrent(original);
+            return original.RequireCurrent();
         }
 
         /// <summary>
@@ -195,15 +185,15 @@ namespace Capsicum {
         public ref T Ref<T>() where T : struct, IComponent {
             if (OrderKeyType<T>.IsKey)
                 throw new InvalidOperationException($"'{typeof(T).Name}' orders entities, so it changes only through Replace, which moves the entity in its order.");
-            Pool.AccessChecker?.Read(ComponentType<T>.Id);
-            Pool.CheckWrite<T>();
+            Pool?.AccessChecker?.Read(ComponentType<T>.Id);
+            Pool?.CheckWrite<T>();
             return ref StructSlot<T>();
         }
 
         /// <summary>The entity's <typeparamref name="T"/>, by read-only reference; valid until the next add or remove of a <typeparamref name="T"/> on any entity.</summary>
         /// <exception cref="ComponentNotRegisteredException">The entity has no <typeparamref name="T"/>.</exception>
         public ref readonly T Read<T>() where T : struct, IComponent {
-            Pool.AccessChecker?.Read(ComponentType<T>.Id);
+            Pool?.AccessChecker?.Read(ComponentType<T>.Id);
             return ref StructSlot<T>();
         }
 
@@ -211,17 +201,13 @@ namespace Capsicum {
         /// <exception cref="ComponentNotRegisteredException">The entity has no <typeparamref name="T"/>.</exception>
         /// <exception cref="ArgumentException">An order keyed by <typeparamref name="T"/> already holds the new key.</exception>
         public Entity Replace<T>(in T component) where T : struct, IComponent {
-            var original = Handle;
-            ReplaceValue(component);
-            return RequireCurrent(original);
-        }
-
-        internal void ReplaceValue<T>(in T component) where T : struct, IComponent {
             ThrowIfReleasing();
-            Pool.CheckWrite<T>();
+            Pool?.CheckWrite<T>();
             if (!IsEnabled || !Pool.Contains<T>(Handle.Index))
                 throw new ComponentNotRegisteredException(this, $"Component '{typeof(T).Name}' is not registered");
-            Pool.StructStore<T>().Replace(this, component);
+            var original = this;
+            Pool.StructStore<T>().Replace(original, component);
+            return original.RequireCurrent();
         }
 
         /// <summary>Removes the entity's struct component <typeparamref name="T"/>.</summary>
@@ -229,12 +215,12 @@ namespace Capsicum {
         /// <returns>This entity for further chaining</returns>
         public Entity Remove<T>() where T : struct, IComponent {
             ThrowIfReleasing();
-            var original = Handle;
-            Pool.CheckWrite<T>();
+            var original = this;
+            Pool?.CheckWrite<T>();
             if (!IsEnabled || !Pool.Contains<T>(Handle.Index))
                 throw new ComponentNotRegisteredException(this, $"Component type '{typeof(T).Name}' is not registered");
             Pool.StructStore<T>().Remove(this, notify: true);
-            return RequireCurrent(original);
+            return original.RequireCurrent();
         }
 
         /// <summary>Raises the store's <c>Changed</c> for the entity's <typeparamref name="T"/>, after a change made in place through <see cref="Ref{T}"/>.</summary>
@@ -250,7 +236,7 @@ namespace Capsicum {
         }
 
         private void RaiseChanged<T>(string field) where T : struct, IComponent {
-            Pool.CheckWrite<T>();
+            Pool?.CheckWrite<T>();
             if (!IsEnabled || !Pool.Contains<T>(Handle.Index))
                 throw new ComponentNotRegisteredException(this, $"Component '{typeof(T).Name}' is not registered");
             Pool.StructStore<T>().Dirty(this, field);
@@ -263,16 +249,12 @@ namespace Capsicum {
         }
 
         /// <summary>
-        /// Release this entity and its components; its slot is reused by a later entity, but this object never is.
+        /// Release this entity and its components. Only the slot can be reused.
         /// </summary>
         /// <param name="notify">Raise each store's <c>Removed</c> event for the released components.</param>
-        public void Destroy(bool notify = false) => Pool.Release(this, notify);
+        public void Destroy(bool notify = false) => Pool?.Release(this, notify);
 
         /// <inheritdoc />
         public override string ToString() => $"Entity_{Handle}";
-
-        private void ThrowIfReleased() {
-            if (!IsEnabled) throw new InvalidOperationException($"Entity_{Handle} has been released.");
-        }
     }
 }

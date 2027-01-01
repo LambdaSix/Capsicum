@@ -97,10 +97,9 @@ namespace Capsicum {
         }
 
         private static void Notify(ComponentEventHandler<T> handlers, Entity entity, T component) {
-            var original = entity.Handle;
             foreach (var handler in Delegate.EnumerateInvocationList(handlers)) {
                 handler(entity, component);
-                entity.RequireCurrent(original);
+                entity.RequireCurrent();
             }
         }
 
@@ -114,10 +113,9 @@ namespace Capsicum {
             var position = _sparse[index] - 1;
             var previous = _dense[position];
             _dense[position] = component;
-            var original = entity.Handle;
             foreach (var handler in Delegate.EnumerateInvocationList(Replaced)) {
                 handler(entity, previous, component);
-                entity.RequireCurrent(original);
+                entity.RequireCurrent();
             }
             return previous;
         }

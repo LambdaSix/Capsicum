@@ -170,7 +170,7 @@ public sealed class EntityOrder {
             _slotVersion = order._pool.SlotVersion;
             _guard = filtered ? query.CreateGuard() : default;
             _position = -1;
-            Current = null!;
+            Current = default;
         }
 
         /// <summary>The entity at the current position.</summary>
@@ -189,7 +189,7 @@ public sealed class EntityOrder {
                 Current = pool.SlotAt(index);
                 return true;
             }
-            Current = null!;
+            Current = default;
             return false;
         }
     }

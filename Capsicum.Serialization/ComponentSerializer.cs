@@ -81,15 +81,12 @@ public abstract class ComponentSerializer<T>(string name, ImmutableArray<Compone
 
     private void Restore(Entity entity, int? index, ref ComponentReader reader) {
         Check(entity, index);
-        Pool pool = entity.Pool;
-        EntityHandle handle = entity.Handle;
         bool replace = Has(entity);
         T value = index is int field
             ? DecodeField(replace ? Get(entity) : MissingFieldTarget(entity), field, ref reader)
             : Decode(ref reader);
 
-        // A decoder can recycle even the Entity object itself.
-        if (!pool.IsAlive(handle)) throw new InvalidOperationException("Entity was released during decoding.");
+        if (!entity.IsEnabled) throw new InvalidOperationException("Entity was released during decoding.");
         Attach(entity, value, replace);
     }
 

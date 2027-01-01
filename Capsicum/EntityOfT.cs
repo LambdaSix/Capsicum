@@ -8,13 +8,13 @@ namespace Capsicum;
 /// <remarks>Reacquire references after adding or removing a <typeparamref name="T"/> on any entity, including during nested events.</remarks>
 public readonly ref struct Entity<T> where T : struct, IComponent {
     /// <summary>The original event target, safe to retain across callbacks.</summary>
-    public EntityRef Target { get; }
+    public Entity Target { get; }
 
-    internal Entity(Entity owner) => Target = owner.Capture();
+    internal Entity(Entity owner) => Target = owner;
 
     /// <summary>The original event target.</summary>
-    /// <exception cref="InvalidOperationException">The target was released, even if the pool reused its object.</exception>
-    public Entity Owner => Target.RequireEntity();
+    /// <exception cref="InvalidOperationException">The target was released, even if the pool reused its slot.</exception>
+    public Entity Owner => Target.RequireCurrent();
 
     /// <summary>Read the component with read access alone, including an order key.</summary>
     public ref readonly T Read => ref Owner.Read<T>();

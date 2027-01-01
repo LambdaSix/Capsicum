@@ -47,8 +47,8 @@ public class LifecycleCallbackTests {
         Assert.That(calls, Is.EqualTo(2));
         Assert.That(other.IsEnabled, Is.False);
         Assert.That(pool.Count, Is.Zero);
-        Assert.That(pool.CreateEntity(), Is.SameAs(owner));
-        Assert.That(pool.CreateEntity(), Is.Not.SameAs(owner));
+        Assert.That(pool.CreateEntity().Handle.Index, Is.EqualTo(other.Handle.Index));
+        Assert.That(pool.CreateEntity().Handle.Index, Is.EqualTo(owner.Handle.Index));
     }
 
     [TestCase("destroy")]
@@ -57,8 +57,8 @@ public class LifecycleCallbackTests {
     public void Teardown_guards_the_slot_but_allows_unrelated_creation(string release) {
         var pool = new Pool();
         var owner = pool.CreateEntity().Add(new Meter(1));
-        var original = owner.Capture();
-        Entity? other = null;
+        var original = owner;
+        Entity other = default;
         pool.StructComponents<Meter>().Removed += (Entity e, in Meter value) => {
             Assert.Throws<InvalidOperationException>(() => e.Destroy());
             Assert.Throws<InvalidOperationException>(() => pool.RecycleEntity(e));
@@ -72,16 +72,16 @@ public class LifecycleCallbackTests {
         else pool.RecycleEntity(owner, true);
 
         Assert.That(pool.Count, Is.EqualTo(1));
-        Assert.That(pool.HasEntity(other!));
-        Assert.That(other!.Read<Meter>().Value, Is.EqualTo(2));
-        Assert.That(original.IsAlive, Is.False);
+        Assert.That(pool.HasEntity(other));
+        Assert.That(other.Read<Meter>().Value, Is.EqualTo(2));
+        Assert.That(original.IsEnabled, Is.False);
         var next = pool.CreateEntity();
         Assert.That(next.Handle.Index, Is.EqualTo(original.Handle.Index));
         Assert.That(next.Handle.Generation, Is.EqualTo(original.Handle.Generation + 1));
-        Assert.That(ReferenceEquals(next, owner), Is.EqualTo(release == "recycle"));
+        Assert.That(next, Is.Not.EqualTo(owner));
         Assert.That(next.HasComponent<Meter>(), Is.False);
         var extra = pool.CreateEntity();
-        Assert.That(extra, Is.Not.SameAs(next));
+        Assert.That(extra, Is.Not.EqualTo(next));
         Assert.That(extra.Handle.Index, Is.Not.EqualTo(next.Handle.Index));
         Assert.That(pool.Count, Is.EqualTo(3));
     }
@@ -101,7 +101,7 @@ public class LifecycleCallbackTests {
             Assert.Throws<InvalidOperationException>(() => pool.RemoveEntity(e));
             Assert.Throws<InvalidOperationException>(() => e.Add(new Marker()));
             Assert.Throws<InvalidOperationException>(() => e.Remove<Meter>());
-            Assert.Throws<InvalidOperationException>(() => e.Capture().Replace(new Meter(3)));
+            Assert.Throws<InvalidOperationException>(() => e.Replace(new Meter(3)));
             Assert.Throws<InvalidOperationException>(() => e.AddComponent(new OtherComponent()));
             Assert.Throws<InvalidOperationException>(() => e.RemoveComponent<FakeComponent>());
             Assert.Throws<InvalidOperationException>(() => e.ReplaceComponent(new FakeComponent()));
@@ -135,10 +135,10 @@ public class LifecycleCallbackTests {
         owner.Add(new Marker());
         pool.RecycleEntity(owner, true);
         var next = pool.CreateEntity();
-        Assert.That(next, Is.SameAs(owner));
+        Assert.That(next.Handle.Index, Is.EqualTo(owner.Handle.Index));
         Assert.That(next.Handle.Generation, Is.EqualTo(handle.Generation + 1));
         Assert.That(next.HasComponent<Marker>(), Is.False);
-        Assert.That(pool.CreateEntity(), Is.Not.SameAs(next));
+        Assert.That(pool.CreateEntity(), Is.Not.EqualTo(next));
     }
 
     [TestCase("add")]
@@ -154,11 +154,11 @@ public class LifecycleCallbackTests {
         if (operation != "add") owner.Add(new Meter(1));
         if (operation != "class add") owner.AddComponent(new FakeComponent());
         if (operation == "all") owner.Add(new Tail());
-        var old = owner.Capture();
+        Entity replacement = default;
         var late = 0;
         void Reuse(Entity e) {
             pool.RecycleEntity(e);
-            pool.CreateEntity().Add(new Meter(999)).AddComponent(new FakeComponent()).Add(new Tail());
+            replacement = pool.CreateEntity().Add(new Meter(999)).AddComponent(new FakeComponent()).Add(new Tail());
         }
 
         var store = pool.StructComponents<Meter>();
@@ -175,7 +175,7 @@ public class LifecycleCallbackTests {
                 store.Replaced += (Entity e, in Meter oldValue, in Meter current) => Reuse(e);
                 break;
             case "class add":
-                classes.Added += (e, _) => { if (old.IsAlive) Reuse(e); };
+                classes.Added += (e, _) => { if (owner.IsEnabled) Reuse(e); };
                 classes.Added += (e, c) => { if (e.GetComponent<FakeComponent>() != c) late++; };
                 break;
             case "class remove":
@@ -198,16 +198,18 @@ public class LifecycleCallbackTests {
             _ => owner.RemoveAllComponents(true)
         };
         Assert.Throws<InvalidOperationException>(() => Change().Add(new Marker()));
-        Assert.That(old.IsAlive, Is.False);
+        Assert.That(owner.IsEnabled, Is.False);
         Assert.That(late, Is.Zero);
-        Assert.That(owner.HasComponent<Marker>(), Is.False);
-        Assert.That(owner.HasComponent<FakeComponent>());
-        Assert.That(owner.HasComponent<Tail>());
-        Assert.That(owner.Read<Meter>().Value, Is.EqualTo(999));
+        Assert.That(replacement.Handle.Index, Is.EqualTo(owner.Handle.Index));
+        Assert.That(replacement.Handle.Generation, Is.Not.EqualTo(owner.Handle.Generation));
+        Assert.That(replacement.HasComponent<Marker>(), Is.False);
+        Assert.That(replacement.HasComponent<FakeComponent>());
+        Assert.That(replacement.HasComponent<Tail>());
+        Assert.That(replacement.Read<Meter>().Value, Is.EqualTo(999));
     }
 
     [Test]
-    public void Created_subscribers_and_return_never_follow_a_recycled_object() {
+    public void Created_subscribers_and_return_never_follow_a_recycled_slot() {
         var pool = new Pool();
         var first = true;
         var calls = 0;
@@ -232,10 +234,10 @@ public class LifecycleCallbackTests {
     [TestCase(false)]
     public void Creation_cannot_list_or_populate_a_released_slot(bool aspect) {
         var pool = new Pool();
-        Entity? pending = null;
+        Entity pending = default;
         pool.OnEntityCreated += (_, args) => pending = args.Entity;
         IEnumerable<IComponent> Components() {
-            pending!.Destroy();
+            pending.Destroy();
             yield return new Marker();
         }
         if (aspect) Assert.Throws<InvalidOperationException>(() => pool.CreateEntity(new DestroyAspect()));
