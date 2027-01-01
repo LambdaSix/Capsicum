@@ -17,6 +17,8 @@ namespace Capsicum {
     /// changes to the departing entity throw InvalidOperationException. If a callback interrupts teardown before
     /// the slot is freed, the entity remains live for retry; components already removed stay removed.
     /// Creation throws InvalidOperationException if a callback releases the new entity before it can be returned.
+    /// If a creation observer or setup throws, the incomplete entity is released without removal notifications.
+    /// Changes the callback made to other entities are retained.
     /// </remarks>
     public sealed class Pool : IEnumerable<Entity> {
         private const int MinimumSlotCapacity = 4;
@@ -25,6 +27,8 @@ namespace Capsicum {
 
         [Flags]
         private enum Slot : byte { Free = 0, Live = 1, Listed = 2, Releasing = 4 }
+
+        private enum ReleaseReason { Destroy, Remove, FailedCreation }
 
         private readonly Queue<int> _freeIndices = new Queue<int>();
         private Slot[] _slots;
@@ -79,48 +83,56 @@ namespace Capsicum {
         /// Create a new entity in this pool
         /// </summary>
         /// <param name="addToPool">False keeps the entity out of enumeration, queries and <see cref="Count"/>.</param>
-        public Entity CreateEntity(bool addToPool = true) {
+        public Entity CreateEntity(bool addToPool = true) => Create(addToPool);
+
+        /// <summary>Create a new entity in this pool with a prefilled list of components.</summary>
+        public Entity CreateEntity(IEnumerable<IComponent> components, bool addToPool = true) {
+            ArgumentNullException.ThrowIfNull(components);
+            return Create(addToPool, components);
+        }
+
+        /// <summary>Create a new entity in this pool and let <paramref name="aspect"/> compose it.</summary>
+        public Entity CreateEntity(IEntityAspect aspect, bool addToPool = true) {
+            ArgumentNullException.ThrowIfNull(aspect);
+            return Create(addToPool, aspect: aspect);
+        }
+
+        private Entity Create(bool addToPool, IEnumerable<IComponent> components = null, IEntityAspect aspect = null) {
             var index = _freeIndices.Count > 0 ? _freeIndices.Dequeue() : _nextIndex++;
             EnsureSlotCapacity(index);
 
             _slots[index] = Slot.Live;
             var entity = SlotAt(index);
             SlotVersion++;
-            if (addToPool) List(index);
+            // Plain entities are visible to creation observers. Composed entities stay unlisted until ready.
+            var composing = components != null || aspect != null;
+            if (addToPool && !composing) List(index);
 
-            if (OnEntityCreated is not { } created) return entity;
-            var args = new PoolChanged(this, entity);
-            foreach (var handler in Delegate.EnumerateInvocationList(created)) {
-                handler(this, args);
+            try {
+                if (OnEntityCreated is { } created) {
+                    var args = new PoolChanged(this, entity);
+                    foreach (var handler in Delegate.EnumerateInvocationList(created)) {
+                        handler(this, args);
+                        entity.RequireCurrent();
+                    }
+                }
+
+                if (!composing) return entity;
+                if (components != null) {
+                    foreach (var component in components)
+                        AddUntyped(entity.RequireCurrent(), component, notify: false);
+                } else {
+                    aspect.Setup(entity);
+                }
+
                 entity.RequireCurrent();
+                if (addToPool) List(index);
+                return entity;
+            } catch {
+                // Release checks the captured generation. A callback may already have reused the slot.
+                Release(entity, notifyComponents: false, ReleaseReason.FailedCreation);
+                throw;
             }
-            return entity;
-        }
-
-        /// <summary>
-        /// Create a new entity in this pool with a prefilled list of components
-        /// </summary>
-        public Entity CreateEntity(IEnumerable<IComponent> components, bool addToPool = true) {
-            ArgumentNullException.ThrowIfNull(components);
-            var entity = CreateEntity(false);
-            foreach (var component in components) {
-                AddUntyped(entity.RequireCurrent(), component, notify: false);
-            }
-
-            entity.RequireCurrent();
-            if (addToPool) List(entity.Handle.Index);
-            return entity;
-        }
-
-        /// <summary>Create a new entity in this pool and let <paramref name="aspect"/> compose it.</summary>
-        public Entity CreateEntity(IEntityAspect aspect, bool addToPool = true) {
-            ArgumentNullException.ThrowIfNull(aspect);
-            var entity = CreateEntity(false);
-            aspect.Setup(entity);
-
-            entity.RequireCurrent();
-            if (addToPool) List(entity.Handle.Index);
-            return entity;
         }
 
         /// <summary>Release an entity this pool enumerates.</summary>
@@ -130,7 +142,7 @@ namespace Capsicum {
             if (!HasEntity(entity))
                 throw new EntityNotInPoolException(entity, "Could not remove entity");
 
-            Release(entity, notifyComponents, raiseRemoving: true);
+            Release(entity, notifyComponents, ReleaseReason.Remove);
             OnEntityRemoved?.Invoke(this, new PoolChanged(this, entity));
         }
 
@@ -242,16 +254,21 @@ namespace Capsicum {
         /// <summary>The enumerated entities of this pool.</summary>
         public IEnumerable<Entity> GetAllEntities() => this;
 
-        internal void Release(Entity entity, bool notifyComponents, bool raiseRemoving = false) {
+        internal void Release(Entity entity, bool notifyComponents) => Release(entity, notifyComponents, ReleaseReason.Destroy);
+
+        private void Release(Entity entity, bool notifyComponents, ReleaseReason reason) {
             if (!entity.IsEnabled || entity.Pool != this) return;
             entity.ThrowIfReleasing();
             var index = entity.Handle.Index;
             _slots[index] |= Slot.Releasing;
             try {
-                if (raiseRemoving) {
+                if (reason == ReleaseReason.Remove) {
                     EntityRemoving?.Invoke(entity);
                     OnEntityRemoving?.Invoke(this, new PoolChanged(this, entity));
                 }
+                // A failed creation only undoes writes already checked at insertion. They may have
+                // belonged to a nested system whose access scope ended before the exception reached us.
+                if (reason != ReleaseReason.FailedCreation) CheckWriteOfEach(_stores, index);
                 ReleaseSlot(entity, notifyComponents);
             }
             finally {
@@ -263,7 +280,6 @@ namespace Capsicum {
         private void ReleaseSlot(Entity entity, bool notifyComponents) {
             var index = entity.Handle.Index;
             var stores = _stores;
-            CheckWriteOfEach(stores, index);
             for (var id = 0; id < stores.Length; id++) {
                 var store = stores[id];
                 if (store != null && store.Has(index)) store.Remove(entity, notifyComponents);

@@ -223,6 +223,19 @@ namespace Capsicum.Test {
             Assert.That(bytes, Is.EqualTo(0));
         }
 
+        private sealed class HealthAspect : IEntityAspect {
+            public void Setup(Entity entity) => entity.Add(new Health(1));
+        }
+
+        [Test]
+        public void SuccessfulAspectCreationAllocatesNothingOnceWarm() {
+            var aspect = new HealthAspect();
+            var bytes = AllocatedBy(() => {
+                for (var i = 0; i < Iterations; i++) _pool.RemoveEntity(_pool.CreateEntity(aspect));
+            });
+            Assert.That(bytes, Is.Zero);
+        }
+
         [Test]
         public void RecyclingEntityChurnAllocatesNothingOnceWarm() {
             const int batch = 8;
