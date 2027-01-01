@@ -224,7 +224,9 @@ public sealed class EntityEventBusTests {
         var bus = new EntityEventBus();
         bus.Subscribe(1, (ref Rained _) => {
             pool.RecycleEntity(crop);
-            Assert.That(pool.CreateEntity().Add(new Crop()), Is.SameAs(crop));
+            var next = pool.CreateEntity().Add(new Crop());
+            Assert.That(next.Handle.Index, Is.EqualTo(crop.Handle.Index));
+            Assert.That(next.Handle.Generation, Is.Not.EqualTo(crop.Handle.Generation));
         });
         bus.Subscribe(1, (Entity<Crop> target, ref Harvest _) => {
             var rain = new Rained();

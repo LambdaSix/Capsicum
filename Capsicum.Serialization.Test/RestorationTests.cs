@@ -37,7 +37,7 @@ public class RestorationTests {
         Entity target = pool.CreateEntity();
         if (present) target.Add(new Probe(1));
         EntityHandle original = target.Handle;
-        Entity? occupant = null;
+        Entity occupant = default;
         int notifications = 0;
         void DuringDecode() {
             if (lifetime == Lifetime.Recycle) pool.RecycleEntity(target);
@@ -55,11 +55,24 @@ public class RestorationTests {
         Assert.That(pool.IsAlive(original), Is.False);
         Assert.That(notifications, Is.Zero);
         if (lifetime != Lifetime.Release) {
-            Assert.That(occupant!.Handle.Index, Is.EqualTo(original.Index));
-            Assert.That(ReferenceEquals(occupant, target), Is.EqualTo(lifetime == Lifetime.Recycle));
+            Assert.That(occupant.Handle.Index, Is.EqualTo(original.Index));
+            Assert.That(occupant.Handle.Generation, Is.Not.EqualTo(original.Generation));
             Assert.That(occupant.HasComponent<Probe>(), Is.EqualTo(present));
             if (present) Assert.That(occupant.Read<Probe>().Value, Is.EqualTo(7));
         }
+    }
+
+    [Test]
+    public void GeneratedPayloadIsIndependentOfPoolAndGeneration() {
+        var pool = new Pool();
+        var original = pool.CreateEntity().Add(new Probe(42));
+        using var stream = new MemoryStream();
+        using var writer = new ComponentWriter(stream);
+        Generated.Write(original, writer);
+        pool.RecycleEntity(original);
+        Generated.Write(pool.CreateEntity().Add(new Probe(42)), writer);
+        Generated.Write(new Entity().Add(new Probe(42)), writer);
+        Assert.That(stream.ToArray(), Is.EqualTo(new byte[] { 42, 0, 0, 0, 42, 0, 0, 0, 42, 0, 0, 0 }));
     }
 
     [Test]
@@ -89,16 +102,19 @@ public class RestorationTests {
     }
 
     [Test]
-    public void HandwrittenRestoreRejectsRecycledObject([Values] bool field, [Values] bool useClass) {
+    public void HandwrittenRestoreRejectsRecycledSlot([Values] bool field, [Values] bool useClass) {
         ComponentSerializer serializer = useClass ? new ManualClass() : new ManualStruct();
         var pool = new Pool();
         Entity target = pool.CreateEntity().Add(new Probe(1)).AddComponent(new Box(1));
+        Entity next = default;
         void Recycle() {
             pool.RecycleEntity(target);
-            Assert.That(pool.CreateEntity().Add(new Probe(7)).AddComponent(new Box(7)), Is.SameAs(target));
+            next = pool.CreateEntity().Add(new Probe(7)).AddComponent(new Box(7));
+            Assert.That(next.Handle.Index, Is.EqualTo(target.Handle.Index));
+            Assert.That(next.Handle.Generation, Is.Not.EqualTo(target.Handle.Generation));
         }
         Assert.Throws<InvalidOperationException>(() => Restore(serializer, target, field, Recycle));
-        Assert.That(target.GetComponent<Box>().Value, Is.EqualTo(7));
-        Assert.That(target.Read<Probe>().Value, Is.EqualTo(7));
+        Assert.That(next.GetComponent<Box>().Value, Is.EqualTo(7));
+        Assert.That(next.Read<Probe>().Value, Is.EqualTo(7));
     }
 }

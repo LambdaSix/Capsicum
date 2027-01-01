@@ -44,7 +44,7 @@ namespace Capsicum.Test {
                 store.Added += (entity, component) => {
                     dispatched++;
                     Assert.That(component, Is.InstanceOf<FakeComponent>());
-                    Assert.That(entity, Is.SameAs(e));
+                    Assert.That(entity, Is.EqualTo(e));
                 };
 
                 store.Removed += (_, _) => Assert.Fail();
@@ -64,7 +64,7 @@ namespace Capsicum.Test {
                 store.Removed += (entity, component) => {
                     dispatched++;
                     Assert.That(component, Is.SameAs(added));
-                    Assert.That(entity, Is.SameAs(e));
+                    Assert.That(entity, Is.EqualTo(e));
                 };
 
                 store.Added += (_, _) => Assert.Fail();
@@ -84,7 +84,7 @@ namespace Capsicum.Test {
                 var store = pool.Components<FakeComponent>();
                 store.Replaced += (entity, previous, current) => {
                     dispatched++;
-                    Assert.That(entity, Is.SameAs(e));
+                    Assert.That(entity, Is.EqualTo(e));
                     Assert.That(previous, Is.SameAs(component));
                     Assert.That(current, Is.SameAs(componentNew));
                 };

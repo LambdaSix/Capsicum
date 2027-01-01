@@ -18,7 +18,7 @@ namespace Capsicum.Test {
 
             Assert.That(second.Handle.Index, Is.EqualTo(firstHandle.Index));
             Assert.That(second.Handle.Generation, Is.EqualTo(firstHandle.Generation + 1));
-            Assert.That(second, Is.Not.SameAs(first));
+            Assert.That(second, Is.Not.EqualTo(first));
         }
 
         [Test]
@@ -28,7 +28,7 @@ namespace Capsicum.Test {
             var firstHandle = first.Handle;
 
             Assert.That(pool.TryGetEntity(firstHandle, out var live), Is.True);
-            Assert.That(live, Is.SameAs(first));
+            Assert.That(live, Is.EqualTo(first));
 
             pool.RemoveEntity(first);
             var second = pool.CreateEntity();
@@ -71,7 +71,7 @@ namespace Capsicum.Test {
         }
 
         [Test]
-        public void RemovedEntityObjectIsNeverHandedOutAgain() {
+        public void RemovedIdentityIsNeverHandedOutAgain() {
             var pool = new Pool();
             var removed = pool.CreateEntity();
             pool.RemoveEntity(removed);
@@ -79,12 +79,12 @@ namespace Capsicum.Test {
             var later = Enumerable.Range(0, 8).Select(_ => pool.CreateEntity()).ToArray();
 
             Assert.That(later.Select(e => e.Handle.Index), Does.Contain(removed.Handle.Index));
-            Assert.That(later, Has.None.SameAs(removed));
+            Assert.That(later, Does.Not.Contain(removed));
             Assert.That(removed.IsEnabled, Is.False);
         }
 
         [Test]
-        public void RecycledEntityReportsReleasedUntilItIsReused() {
+        public void RecycledEntityReportsReleased() {
             var pool = new Pool();
             var entity = pool.CreateEntity().Add(new Health(7));
             var handle = entity.Handle;
@@ -101,7 +101,7 @@ namespace Capsicum.Test {
         }
 
         [Test]
-        public void ReusedEntityObjectIsANewEntityAndItsOldHandleIsStale() {
+        public void ReusedSlotIsANewEntityAndItsOldHandleIsStale() {
             var pool = new Pool();
             var entity = pool.CreateEntity().Add(new Health(7));
             var oldHandle = entity.Handle;
@@ -109,7 +109,7 @@ namespace Capsicum.Test {
 
             var reused = pool.CreateEntity().Add(new Health(9));
 
-            Assert.That(reused, Is.SameAs(entity));
+            Assert.That(reused, Is.Not.EqualTo(entity));
             Assert.That(reused.Handle.Index, Is.EqualTo(oldHandle.Index));
             Assert.That(reused.Handle, Is.Not.EqualTo(oldHandle));
             Assert.That(pool.IsAlive(reused.Handle), Is.True);
@@ -119,7 +119,7 @@ namespace Capsicum.Test {
         }
 
         [Test]
-        public void RecyclingTwiceCannotHandOneObjectToTwoEntities() {
+        public void RecyclingTwiceCannotHandOneSlotToTwoEntities() {
             var pool = new Pool();
             var entity = pool.CreateEntity();
             pool.RecycleEntity(entity);
@@ -128,8 +128,8 @@ namespace Capsicum.Test {
             var first = pool.CreateEntity();
             var second = pool.CreateEntity();
 
-            Assert.That(first, Is.SameAs(entity));
-            Assert.That(second, Is.Not.SameAs(first));
+            Assert.That(first.Handle.Index, Is.EqualTo(entity.Handle.Index));
+            Assert.That(second, Is.Not.EqualTo(first));
             Assert.That(first.Handle.Index, Is.Not.EqualTo(second.Handle.Index));
         }
 

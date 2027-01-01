@@ -133,7 +133,7 @@ namespace Capsicum {
                 _driver = null;
                 _slotVersion = query._pool.SlotVersion;
                 _position = 0;
-                Current = null;
+                Current = default;
 
                 for (var i = 0; i < query._withCount; i++) {
                     var store = query._with[i];
@@ -171,7 +171,7 @@ namespace Capsicum {
                     }
                 }
 
-                Current = null;
+                Current = default;
                 return false;
             }
         }

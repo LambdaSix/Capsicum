@@ -211,9 +211,34 @@ if (pool.TryGetEntity(handle, out var live)) {
 pool.IsAlive(handle);                           // false once the entity is released
 ```
 
-Released slot indices are reused first-in first-out with their generation incremented.
-`Destroy` and `RemoveEntity` retire the object. `RecycleEntity` also lets the pool reuse the object,
-so keep a handle across releases.
+An `Entity` holds its issuing pool and its original handle. Copy it directly across callbacks.
+Release permanently invalidates every copy, even if the slot is reused. The pool reuses slots in FIFO
+order with the generation incremented and retires a slot at the generation limit.
+`RecycleEntity` is an alias for `RemoveEntity`. Use `Destroy` to release a live unlisted entity.
+
+```csharp
+var original = player;
+RunCallbacks();
+if (original.TryRead<Health>(out var health)) Console.WriteLine(health.Points);
+```
+
+`TryRead` makes a shallow copy. Reacquire borrowed component references after callbacks or structural
+changes. Keep an `EntityHandle` for compact storage within one pool. A retained `Entity` keeps its pool
+reachable, even after release. Use the application's identity translation for persistence.
+
+#### Migrating from the class API
+
+Rebuild all consumers, including event subscribers and serializers. This is a binary breaking change.
+
+- Replace `EntityRef` and `Capture()` with ordinary `Entity` values and `QueryRefsInto` with `QueryInto`.
+  Use `IsEnabled` to check liveness, including unlisted entities. Check pool ownership separately.
+- Use `==` for identity. Reference comparisons box values. Use typed delegates and generic collections
+  to avoid boxing. `Entity?` now means a nullable value type.
+- Failed `TryGetEntity` and `EntityIndex.TryGet` calls return `false` and `default(Entity)`. This invalid
+  sentinel also appears in zero-initialized arrays. Explicit `new Entity()` still creates a live entity
+  in its own pool.
+- A fluent operation throws if a callback releases its target. Optional reads then fail, and required
+  component access reports a missing component.
 
 ### Entity indexes
 
@@ -360,7 +385,7 @@ not for durable saves that must survive refactoring.
 | Storage | One sparse set per component type in each pool: a sparse index array, a dense component array and a dense index array. Removal swaps the last entry into the hole. |
 | Type lookup | A static generic cache (`ComponentType<T>.Id`) indexes the pool's store array, with no dictionary on the hot path. |
 | Identity | `EntityHandle` = slot index + generation. Index 0 is never issued. |
-| Hashing | `Entity` hashes by reference. `EntityHandle` uses a fixed combination of index and generation, never a per-process seed. |
+| Hashing | `Entity` hashes the issuing pool identity and handle for in-process use only. `EntityHandle` uses a fixed combination of index and generation, never a per-process seed. |
 | Ordering | Stores iterate in insertion/removal order. `QueryInto` and `Pool` enumeration are in handle index order. An `EntityOrder` is in key order. |
 | Struct storage | A struct store keeps components in a dense `T[]`; `ref` access points into it. Class and struct stores sit side by side. |
 | Systems | An explicit ordered list; declarations are validated, never used to reorder. No threading. |

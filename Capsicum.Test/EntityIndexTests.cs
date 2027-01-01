@@ -14,20 +14,20 @@ public sealed class EntityIndexTests {
         var second = pool.CreateEntity();
         index.Add("one", first);
         Assert.That(index.TryGet("ONE", out var found), Is.True);
-        Assert.That(found, Is.SameAs(first));
+        Assert.That(found, Is.EqualTo(first));
         Assert.That(index.TryAdd("One", second), Is.False);
         Assert.Throws<ArgumentException>(() => index.Add("ONE", second));
         Assert.That(index.Count, Is.EqualTo(1));
         Assert.That(index.TryGet("one", out found), Is.True);
-        Assert.That(found, Is.SameAs(first));
+        Assert.That(found, Is.EqualTo(first));
 
         Assert.That(index.Remove("ONE"), Is.True);
         Assert.That(index.Remove("one"), Is.False);
         Assert.That(index.TryGet("one", out found), Is.False);
-        Assert.That(found, Is.Null);
+        Assert.That(found, Is.EqualTo(default(Entity)));
         Assert.That(index.TryAdd("one", second), Is.True);
         Assert.That(index.TryGet("one", out found), Is.True);
-        Assert.That(found, Is.SameAs(second));
+        Assert.That(found, Is.EqualTo(second));
         Assert.That(first.IsEnabled, Is.True);
     }
 
@@ -39,7 +39,7 @@ public sealed class EntityIndexTests {
         index.Add(1, entity);
         index.Add(2, entity);
         Assert.That(index.TryGet(1, out var found), Is.True);
-        Assert.That(found, Is.SameAs(entity));
+        Assert.That(found, Is.EqualTo(entity));
         Assert.That(index.Count, Is.EqualTo(2));
         var handles = index.Handles;
         Assert.That(handles, Is.EquivalentTo(new[] { entity.Handle, entity.Handle }));
@@ -83,9 +83,9 @@ public sealed class EntityIndexTests {
         var next = pool.CreateEntity();
         Assert.That(next.Handle.Index, Is.EqualTo(handle.Index));
         Assert.That(next.Handle.Generation, Is.Not.EqualTo(handle.Generation));
-        if (recycle) Assert.That(next, Is.SameAs(original));
+        Assert.That(next, Is.Not.EqualTo(original));
         Assert.That(index.TryGet(1, out var found), Is.False);
-        Assert.That(found, Is.Null);
+        Assert.That(found, Is.EqualTo(default(Entity)));
         Assert.That(index.Count, Is.EqualTo(1));
         Assert.That(index.ContainsKey(1), Is.True);
         Assert.That(index.Keys, Does.Contain(1));
@@ -100,7 +100,7 @@ public sealed class EntityIndexTests {
         Assert.That(index.Count, Is.Zero);
         index.Add(1, next);
         Assert.That(index.TryGet(1, out found), Is.True);
-        Assert.That(found, Is.SameAs(next));
+        Assert.That(found, Is.EqualTo(next));
     }
 
     [Test]

@@ -108,8 +108,7 @@ public sealed class EntityEventBus {
     }
 
     private static EntityHandle Live(Entity entity) {
-        ArgumentNullException.ThrowIfNull(entity);
-        return entity.Pool.IsAlive(entity.Handle) ? entity.Handle : throw new ArgumentException("An event is raised on a live entity.", nameof(entity));
+        return entity.IsEnabled ? entity.Handle : throw new ArgumentException("An event is raised on a live entity.", nameof(entity));
     }
 
     private BroadcastSubscription<TEvent>[] Broadcasts<TEvent>() where TEvent : struct =>

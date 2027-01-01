@@ -116,10 +116,9 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
 
     // Take the payload by value: an in argument can point into storage that a subscriber moves or edits.
     private static void Notify(StructComponentEventHandler<T> handlers, Entity entity, T snapshot) {
-        var target = entity.Capture();
         foreach (var handler in Delegate.EnumerateInvocationList(handlers)) {
             handler(entity, snapshot);
-            if (!target.IsAlive) return;
+            if (!entity.IsEnabled) return;
         }
     }
 
@@ -133,24 +132,23 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
 
         // Both events describe the same replacement, even if a handler changes the source of the in argument.
         var current = component;
-        var target = entity.Capture();
         foreach (var handler in Delegate.EnumerateInvocationList(Replaced)) {
             handler(entity, previous, current);
-            if (!target.IsAlive) return;
+            if (!entity.IsEnabled) return;
         }
-        NotifyChanged(target, entity, current, null);
+        NotifyChanged(entity, current, null);
     }
 
     internal void Dirty(Entity entity, string? field) {
         if (Changed == null) return;
         var snapshot = Ref(entity.Handle.Index);
-        NotifyChanged(entity.Capture(), entity, snapshot, field);
+        NotifyChanged(entity, snapshot, field);
     }
 
-    private void NotifyChanged(EntityRef target, Entity entity, in T component, string? field) {
+    private void NotifyChanged(Entity entity, in T component, string? field) {
         foreach (var handler in Delegate.EnumerateInvocationList(Changed)) {
             handler(entity, component, field);
-            if (!target.IsAlive) return;
+            if (!entity.IsEnabled) return;
         }
     }
 }
