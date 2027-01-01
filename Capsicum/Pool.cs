@@ -287,6 +287,12 @@ namespace Capsicum {
                 else store.Remove(entity, notifyComponents);
             }
 
+            if (reason == ReleaseReason.FailedCreation) {
+                // Removal can detach a component before its order key throws. Clean up by slot
+                // even when the component is no longer in its store.
+                foreach (var order in _orders) order?.RollbackCreation(index);
+            }
+
             if (IsListed(index)) Count--;
             _slots[index] = Slot.Free;
             // Retire an exhausted slot rather than letting a generation wrap back to a retained identity.

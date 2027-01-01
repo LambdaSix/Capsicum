@@ -212,7 +212,5 @@ internal sealed class EntityOrderObserver<T>(EntityOrder order) : IStructCompone
 
     public void Removed(Entity entity, in T component) => order.Remove(entity.Handle.Index, component.OrderKey);
 
-    public void RollbackCreation(int index) => order.RollbackCreation(index);
-
     public void Replaced(Entity entity, in T previous, in T current) => order.Move(entity.Handle.Index, previous.OrderKey, current.OrderKey);
 }

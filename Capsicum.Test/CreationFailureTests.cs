@@ -117,6 +117,41 @@ public class CreationFailureTests {
         Assert.That(ordered, Is.EqualTo(new[] { next, other }));
     }
 
+    [Test]
+    public void Rollback_clears_the_order_when_removal_failed_after_detaching_the_component() {
+        var pool = new Pool();
+        var order = pool.OrderBy<FragileKey>();
+        var other = pool.CreateEntity().Add(new FragileKey(() => 2));
+        var expected = new ApplicationException("Key unavailable during removal");
+        Entity partial = default;
+        pool.OnEntityCreated += (_, args) => {
+            if (partial.Handle.IsValid) return;
+            partial = args.Entity;
+            var removing = false;
+            partial.Add(new FragileKey(() => removing ? throw expected : 1));
+            removing = true;
+            partial.Remove<FragileKey>();
+        };
+
+        Assert.That(Assert.Throws<ApplicationException>(() => pool.CreateEntity()), Is.SameAs(expected));
+        Assert.That(pool.IsAlive(partial.Handle), Is.False);
+        Assert.That(pool.Count, Is.EqualTo(1));
+        Assert.That(pool.StructComponents<FragileKey>().Count, Is.EqualTo(1));
+        Assert.That(order.Count, Is.EqualTo(1));
+
+        var next = pool.CreateEntity();
+        Assert.That(next.Handle.Index, Is.EqualTo(partial.Handle.Index));
+        Assert.That(next.Handle.Generation, Is.EqualTo(partial.Handle.Generation + 1));
+        var ordered = new List<Entity>();
+        foreach (var entity in order) ordered.Add(entity);
+        Assert.That(ordered, Is.EqualTo(new[] { other }));
+
+        next.Add(new FragileKey(() => 1));
+        ordered.Clear();
+        foreach (var entity in order) ordered.Add(entity);
+        Assert.That(ordered, Is.EqualTo(new[] { next, other }));
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public void An_exception_after_slot_reuse_leaves_the_successor_untouched(bool observer) {

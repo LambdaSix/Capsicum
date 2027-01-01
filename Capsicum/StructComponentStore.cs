@@ -98,10 +98,7 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
         if (notify && Removed is { } handlers) Notify(handlers, entity, removed);
     }
 
-    internal override void RollbackCreation(Entity entity) {
-        RemoveDense(entity);
-        foreach (var observer in _observers) observer.RollbackCreation(entity.Handle.Index);
-    }
+    internal override void RollbackCreation(Entity entity) => RemoveDense(entity);
 
     private T RemoveDense(Entity entity) {
         var index = entity.Handle.Index;
@@ -170,8 +167,6 @@ internal interface IStructComponentObserver<T> where T : struct, IComponent {
     void Added(Entity entity, in T component);
 
     void Removed(Entity entity, in T component);
-
-    void RollbackCreation(int index);
 
     void Replaced(Entity entity, in T previous, in T current);
 }
