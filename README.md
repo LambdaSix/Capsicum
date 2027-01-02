@@ -153,6 +153,35 @@ struct and class components alike: `pool.Query().With<Health>().With<Position>()
 With a `SystemAccessChecker`, `Ref<T>` needs `T` in both the system's reads and writes, and `Read<T>` needs it in its reads.
 Walking an order reads its key component, so a system that walks one declares the key too.
 
+### Collecting identities by struct value
+
+Use `CollectWhere` to keep only the identities that pass a struct predicate. Reuse an `EntityBuffer` per
+consumer. A scan replaces its contents in direct query order and only allocates if storage needs to grow
+after warmup.
+
+```csharp
+var pending = new EntityBuffer(capacity: 256);
+var low = new Below(10);
+pool.Query().Without<Frozen>().CollectWhere<Health, Below>(pending, ref low);
+
+readonly struct Below(int threshold) : IReadPredicate<Health> {
+    public bool Match(scoped in Health value) => value.Points < threshold;
+}
+```
+
+The typed arguments add one or two required stores, just like appending `With<T>()` or `With<T>().With<U>()`.
+For a pair implement `IReadPredicate<T, U>` and call `CollectWhere<T, U, TPredicate>`. The smallest required
+store drives, with the first winning ties. Declare reads for all named components, including exclusions.
+
+The predicate receives shallow snapshots for that call. Referenced objects remain shared. Replacing a
+value leaves the current snapshots intact and later visits read the new values. Adding or removing a
+named type during a callback invalidates the scan, including through nested operations. A failed scan
+empties its buffer. Callback effects remain. Use a separate buffer for each nested scan on the caller thread.
+
+Between ticks keep the buffer and a cursor. Before using `pending[i]`, recheck `pool.HasEntity(entity)`,
+required values with `TryRead`, exclusions and the predicate. Entries keep the original pool alive until
+you clear or refill the buffer. `Clear()` retains capacity.
+
 ### Run stores
 
 A struct component can't hold an array, because copies of the struct would share it. Data whose size varies by entity,

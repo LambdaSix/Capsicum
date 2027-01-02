@@ -43,6 +43,41 @@ public class SystemAccessCheckerTests {
     private void RunChecked(Type[] reads, Type[] writes, Action<Entity> body) =>
         new SystemSchedule<Context<Entity>>([new Probe("probe", reads, writes, body)], checker: _checker).Run(new (_entity));
 
+    private struct CollectProbe(Action onMatch) : IReadPredicate<Health>, IReadPredicate<Health, Mood> {
+        public bool Match(scoped in Health value) {
+            onMatch();
+            return true;
+        }
+        public bool Match(scoped in Health value, scoped in Mood other) => Match(in value);
+    }
+
+    [Test]
+    public void CollectionChecksEveryReadEvenOnEmptyStoresAndRestoresNestedChecks() {
+        var buffer = new EntityBuffer();
+        var probe = new CollectProbe(() => { });
+        var query = _pool.Query().Without<OtherComponent>();
+        void Join(Entity _) => query.CollectWhere<Health, Mood, CollectProbe>(buffer, ref probe);
+        Assert.Throws<UndeclaredAccessException>(() =>
+            RunChecked([], [], _ => _pool.Query().CollectWhere<Health, CollectProbe>(buffer, ref probe)));
+        Type[] reads = [typeof(Health), typeof(Mood), typeof(OtherComponent)];
+        foreach (var missing in reads) {
+            var allowed = Array.FindAll(reads, type => type != missing);
+            var error = Assert.Throws<UndeclaredAccessException>(() => RunChecked(allowed, [], Join));
+            Assert.That(error!.Type, Is.EqualTo(missing));
+        }
+        _entity.Add(new Health(1)).Add(new Mood());
+        probe = new CollectProbe(() => {
+            var inner = new CollectProbe(() => { });
+            Assert.Throws<UndeclaredAccessException>(() => RunChecked([], [], _ =>
+                _pool.Query().CollectWhere<Health, CollectProbe>(new EntityBuffer(), ref inner)));
+            _entity.Replace(new Health(2));
+        });
+        Assert.That(Assert.Throws<UndeclaredAccessException>(() => RunChecked(reads, [], Join))!.IsWrite, Is.True);
+        Assert.That(buffer.Count, Is.Zero);
+        RunChecked(reads, [typeof(Health)], Join);
+        Assert.That(buffer.Count, Is.EqualTo(1));
+    }
+
     [Test]
     public void CheckedOperationsEnforceAccessEvenOnLiveMisses() {
         var target = _entity;
