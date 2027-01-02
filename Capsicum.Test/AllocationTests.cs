@@ -110,6 +110,32 @@ namespace Capsicum.Test {
             Assert.That(bytes, Is.EqualTo(0));
         }
 
+        private struct Accept : IReadPredicate<Health>, IReadPredicate<Health, Mood> {
+            public bool Match(scoped in Health value) => true;
+            public bool Match(scoped in Health value, scoped in Mood other) => true;
+        }
+
+        [Test]
+        public void TypedCollectionReusesCapacityWithoutAllocating() {
+            foreach (var entity in _entities) entity.Add(new Health(1)).Add(new Mood());
+            var buffer = new EntityBuffer(EntityCount);
+            var predicate = new Accept();
+            var count = 0;
+            var bytes = AllocatedBy(() => {
+                count = 0;
+                for (var i = 0; i < Iterations; i++) {
+                    _pool.Query().CollectWhere<Health, Accept>(buffer, ref predicate);
+                    count += buffer.Count;
+                    _pool.Query().Without<OtherComponent>().CollectWhere<Health, Accept>(buffer, ref predicate);
+                    count += buffer.Count;
+                    _pool.Query().Without<OtherComponent>().CollectWhere<Health, Mood, Accept>(buffer, ref predicate);
+                    count += buffer.Count;
+                }
+            });
+            Assert.That(count, Is.EqualTo(Iterations * EntityCount * 2));
+            Assert.That(bytes, Is.Zero);
+        }
+
         [Test]
         public void ComponentLookupsAllocateNothing() {
             var found = 0;

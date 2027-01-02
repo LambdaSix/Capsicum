@@ -51,14 +51,21 @@ public sealed class StructComponentStore<T> : ComponentStore where T : struct, I
 
     internal override void AddUntyped(Entity entity, IComponent component, bool notify) => Add(entity, (T)component, notify);
 
-    internal bool TryRead(int index, out T value) {
+    internal int PositionOf(int index) {
         var sparse = _sparse;
         var position = (uint)index < (uint)sparse.Length ? sparse[index] : 0;
-        if (position == 0) {
+        return position - 1;
+    }
+
+    internal T SnapshotAt(int position) => _dense[position];
+
+    internal bool TryRead(int index, out T value) {
+        var position = PositionOf(index);
+        if (position < 0) {
             value = default;
             return false;
         }
-        value = _dense[position - 1];
+        value = _dense[position];
         return true;
     }
 

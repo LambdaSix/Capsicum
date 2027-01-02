@@ -59,6 +59,17 @@ namespace Capsicum {
 
         internal Guard CreateGuard() => new Guard(this);
 
+        internal bool HasClauses => _withCount != 0 || _withoutCount != 0;
+
+        internal ComponentStore SmallestStore() {
+            ComponentStore driver = null;
+            for (var i = 0; i < _withCount; i++) {
+                var store = _with[i];
+                if (driver == null || store.Count < driver.Count) driver = store;
+            }
+            return driver;
+        }
+
         internal bool Matches(int index) {
             if (!_pool.IsListed(index)) return false;
             for (var i = 0; i < _withCount; i++) {
@@ -130,17 +141,10 @@ namespace Capsicum {
             internal Enumerator(Query query) {
                 _query = query;
                 _guard = new Guard(query);
-                _driver = null;
+                _driver = query.SmallestStore();
                 _slotVersion = query._pool.SlotVersion;
-                _position = 0;
+                _position = _driver == null ? 0 : -1;
                 Current = default;
-
-                for (var i = 0; i < query._withCount; i++) {
-                    var store = query._with[i];
-                    if (_driver == null || store.Count < _driver.Count) _driver = store;
-                }
-
-                if (_driver != null) _position = -1;
             }
 
             /// <summary>The entity at the current position.</summary>
